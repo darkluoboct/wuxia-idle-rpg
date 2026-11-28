@@ -132,9 +132,9 @@ const verticalName = computed(() => {
     <!-- 名牌 -->
     <div
       class="text-center"
-      :class="bare ? 'mx-auto mt-1 w-fit max-w-full rounded-[2px] border border-line bg-[color-mix(in_srgb,var(--bg-1)_76%,transparent)] px-2 py-0.5 backdrop-blur-[2px]' : 'px-1.5 pb-1.5 pt-1'"
+      :class="bare ? 'mx-auto mt-1 w-fit max-w-full rounded-[2px] border border-line bg-[color-mix(in_srgb,var(--bg-1)_88%,transparent)] px-2 py-0.5 text-ink backdrop-blur-[2px] [text-shadow:none]' : 'px-1.5 pb-1.5 pt-1'"
     >
-      <div class="truncate text-sm font-bold leading-tight" :class="[isEnemy ? 'text-cinnabar' : isMain ? 'text-gold' : '']">
+      <div class="truncate text-sm font-bold leading-tight" :class="[isEnemy ? 'text-cinnabar' : isMain ? 'text-gold' : 'text-ink']">
         {{ name }}
       </div>
       <div v-if="subtitle" class="mt-0.5 truncate text-xs leading-tight text-ink3">{{ subtitle }}</div>
@@ -147,9 +147,9 @@ const verticalName = computed(() => {
         <div v-if="rage !== undefined" class="bar bar-thin bar-gold" style="height: 0.18rem">
           <i :style="{ width: `${Math.min(100, Math.max(0, rage))}%` }" />
         </div>
-        <div class="flex items-center justify-between text-xs leading-none tabular-nums text-ink2">
+        <div class="flex items-center justify-between text-xs leading-none tabular-nums text-ink">
           <span>{{ hp.toLocaleString() }}</span>
-          <span v-if="rage !== undefined" :class="rageFull ? 'font-bold text-gold' : 'text-ink3'">
+          <span v-if="rage !== undefined" :class="rageFull ? 'font-bold text-gold' : 'text-ink2'">
             {{ rageFull ? '怒满' : `怒 ${rage}` }}
           </span>
         </div>

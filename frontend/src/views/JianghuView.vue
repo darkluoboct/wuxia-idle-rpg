@@ -234,7 +234,7 @@ function advState(a: AdventureConfig): 'DONE' | 'PENDING' | 'OPEN' | 'LOCKED' {
                   <span
                     v-else class="chip"
                     :class="{ 'chip-jade': advState(a) === 'DONE', 'chip-gold': advState(a) === 'PENDING' || advState(a) === 'OPEN' }"
-                    :title="{ DONE: '已了结', PENDING: '正等你在纪事卷轴中抉择', OPEN: '已开启，可在修行页「游历寻访机缘」触发', LOCKED: '通关本节点后开启' }[advState(a)]"
+                    :title="{ DONE: '已了结', PENDING: '正等你在顶栏「任务与玩法 · 江湖奇遇」中抉择', OPEN: '已开启，可在顶栏「任务与玩法 · 江湖奇遇」中寻访触发', LOCKED: '通关本节点后开启' }[advState(a)]"
                   >
                     {{ a.title }} · {{ { DONE: '已了结', PENDING: '待抉择', OPEN: '可触发', LOCKED: '未开启' }[advState(a)] }}
                   </span>

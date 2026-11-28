@@ -345,6 +345,7 @@ export const useGameStore = defineStore('wuxiaGame', () => {
     deleteLocalCharacter: local.deleteLocalCharacter,
     logout: onlineStore.logout,
     retryOnlineAction: onlineStore.retry,
+    cancelOnlineRetry: onlineStore.cancelRetry,
     nearbyPlayers: world.nearbyPlayers,
     mails: world.mails,
     mailboxOpen: world.mailboxOpen,

@@ -452,7 +452,7 @@ export function useCompanions({ actions, battle }: {
         { type: 'text', text: '已加入你的江湖行列。' },
       ])
       showToast(`故人重逢：【${COMPANIONS[id].name}】已入队`, 'gold')
-    })
+    }, undefined, true)
   }
 
   function requestReunion(id: string, action: ReunionResult['action'], playLocally: () => void) {

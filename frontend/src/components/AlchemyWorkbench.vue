@@ -27,8 +27,10 @@ function canCraftRecipe(recipe: PillRecipeConfig) {
   return recipe.requiredHerbs.every((req) => (store.herbInventory[req.herbId] ?? 0) >= req.count)
 }
 
+const originPillBonus = computed(() => originPerk(store.player, 'PILL_RATE'))
+
 function calcCraftRate(recipe: PillRecipeConfig) {
-  return pillSuccessRate(recipe, store.martialStats, store.alchemyPity[recipe.id], originPerk(store.player, 'PILL_RATE'))
+  return pillSuccessRate(recipe, store.martialStats, store.alchemyPity[recipe.id], originPillBonus.value)
 }
 
 function calcDoubleRate() {
@@ -41,7 +43,7 @@ const currentMapConfig = computed(() => MAPS.find((m) => m.id === store.player.c
 const FLAME_META = {
   WEN: { name: '文火温养', cls: 'text-jade', desc: '文火细熬，药力清润平缓，最宜冲穴通络' },
   WU: { name: '武火猛炼', cls: 'text-gold', desc: '武火烈焰，真火逼退阴杂，药劲纯阳猛烈' },
-  SAMADHI: { name: '三昧真火', cls: 'text-crimson', desc: '玄门三昧，紫焰滔天九蒸九晒，丹成异象' },
+  SAMADHI: { name: '三昧真火', cls: 'text-cinnabar', desc: '玄门三昧，紫焰滔天九蒸九晒，丹成异象' },
 } as const
 watch(filteredRecipes, (recipes) => {
   if (recipes.length && !recipes.some(({ id }) => id === selectedRecipeId.value)) selectedRecipeId.value = recipes[0].id
@@ -166,7 +168,7 @@ function herbBlocked(herb: HerbConfig) {
               v-for="req in selectedRecipe.requiredHerbs"
               :key="req.herbId"
               class="flex items-center gap-2 rounded border border-line p-2 text-xs"
-              :class="(store.herbInventory[req.herbId] ?? 0) >= req.count ? 'bg-jade/5 border-jade/30' : 'bg-crimson/5 border-crimson/30'"
+              :class="(store.herbInventory[req.herbId] ?? 0) >= req.count ? 'bg-jade/5 border-jade/30' : 'bg-cinnabar/5 border-cinnabar/30'"
             >
               <ItemIcon :item-id="req.herbId" />
               <div class="min-w-0 flex-1">
@@ -184,7 +186,7 @@ function herbBlocked(herb: HerbConfig) {
               <div class="shrink-0 text-right">
                 <span
                   class="text-sm font-bold tabular-nums"
-                  :class="(store.herbInventory[req.herbId] ?? 0) >= req.count ? 'text-jade' : 'text-crimson'"
+                  :class="(store.herbInventory[req.herbId] ?? 0) >= req.count ? 'text-jade' : 'text-cinnabar'"
                 >
                   {{ store.herbInventory[req.herbId] ?? 0 }}
                 </span>
@@ -198,19 +200,19 @@ function herbBlocked(herb: HerbConfig) {
         <div class="grid grid-cols-3 gap-2 border-t border-line pt-2 text-center text-xs">
           <div class="rounded border border-line bg-[var(--bg-1)] p-2">
             <div class="text-ink3">消耗真气</div>
-            <div class="mt-0.5 font-bold tabular-nums" :class="store.player.qiExp >= selectedRecipe.costQi ? 'text-jade' : 'text-crimson'">
+            <div class="mt-0.5 font-bold tabular-nums" :class="store.player.qiExp >= selectedRecipe.costQi ? 'text-jade' : 'text-cinnabar'">
               {{ selectedRecipe.costQi.toLocaleString() }}
             </div>
           </div>
           <div class="rounded border border-line bg-[var(--bg-1)] p-2">
             <div class="text-ink3">工本纹银</div>
-            <div class="mt-0.5 font-bold tabular-nums" :class="store.player.silver >= selectedRecipe.costSilver ? 'text-ink' : 'text-crimson'">
+            <div class="mt-0.5 font-bold tabular-nums" :class="store.player.silver >= selectedRecipe.costSilver ? 'text-ink' : 'text-cinnabar'">
               {{ selectedRecipe.costSilver }} 两
             </div>
           </div>
           <div class="rounded border border-line bg-[var(--bg-1)] p-2">
             <div class="text-ink3">门槛悟性</div>
-            <div class="mt-0.5 font-bold tabular-nums" :class="store.martialStats.intStat >= selectedRecipe.minInsight ? 'text-gold' : 'text-crimson'">
+            <div class="mt-0.5 font-bold tabular-nums" :class="store.martialStats.intStat >= selectedRecipe.minInsight ? 'text-gold' : 'text-cinnabar'">
               {{ store.martialStats.intStat }} / {{ selectedRecipe.minInsight }}
             </div>
           </div>
@@ -226,7 +228,7 @@ function herbBlocked(herb: HerbConfig) {
             <i :style="{ width: `${calcCraftRate(selectedRecipe)}%` }" />
           </div>
           <div class="flex flex-wrap items-center justify-between text-[0.75rem] text-ink3">
-            <span>基础 {{ selectedRecipe.baseRate }}% · 悟性加成 +{{ Math.max(0, (store.martialStats.intStat - selectedRecipe.minInsight) * 1.5).toFixed(0) }}% · 福缘 +{{ (store.martialStats.luck * 0.4).toFixed(0) }}%<template v-if="(store.alchemyPity[selectedRecipe.id] ?? 0) > 0"> · 保底 +{{ store.alchemyPity[selectedRecipe.id] }}%</template></span>
+            <span>基础 {{ selectedRecipe.baseRate }}% · 悟性加成 +{{ Math.max(0, (store.martialStats.intStat - selectedRecipe.minInsight) * 1.5).toFixed(0) }}% · 福缘 +{{ (store.martialStats.luck * 0.4).toFixed(0) }}%<template v-if="originPillBonus > 0"> · 家学 +{{ originPillBonus }}%</template><template v-if="(store.alchemyPity[selectedRecipe.id] ?? 0) > 0"> · 保底 +{{ store.alchemyPity[selectedRecipe.id] }}%</template></span>
             <span class="text-gold font-bold">双丹暴击率：{{ calcDoubleRate() }}%</span>
           </div>
         </div>
@@ -239,7 +241,7 @@ function herbBlocked(herb: HerbConfig) {
         >
           起炉炼丹 · 耗 {{ selectedRecipe.costQi.toLocaleString() }} 真气
         </button>
-        <p v-if="!canCraftRecipe(selectedRecipe)" class="mt-1 text-center text-xs text-crimson">
+        <p v-if="!canCraftRecipe(selectedRecipe)" class="mt-1 text-center text-xs text-cinnabar">
           {{ store.martialStats.intStat < selectedRecipe.minInsight ? `悟性需达 ${selectedRecipe.minInsight} 点方可控炉` : '药材、真气或纹银不足，无法起炉' }}
         </p>
       </footer>

@@ -75,3 +75,14 @@ textarea.input { padding: 0.5rem 0.6rem; }
 .nav-item { display: block; width: 100%; text-align: left; padding: 0.5rem 0.75rem; border-radius: 7px; color: var(--ink); background: none; border: 0; cursor: pointer; }
 .nav-item[aria-current="page"] { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); font-weight: 600; }
 .nav-item:hover:not([aria-current="page"]) { background: color-mix(in srgb, var(--accent) 6%, transparent); }
+
+.admin-dialog {
+  width: min(26rem, calc(100% - 1.5rem));
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--ink);
+  margin: auto;
+}
+.admin-dialog::backdrop { background: rgba(0, 0, 0, 0.45); }

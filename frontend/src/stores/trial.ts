@@ -274,7 +274,7 @@ export function useTrial({ actions, cultivation, battle }: {
           switchPatrolStage(t, next)
         }
         if (recruits.length) recruitTrialCompanions(companionAffinity.value, [stageId])
-      } : null, staging)
+      } : null, staging, firstClear)
     })
   }
 
@@ -321,7 +321,7 @@ export function useTrial({ actions, cultivation, battle }: {
         t.replayHours[key] = 0
       }
       awardMockChapterOneTitle(stageId, report)
-      startLocalBattle(report)
+      startLocalBattle(report, null, null, undefined, true)
     })
   }
 

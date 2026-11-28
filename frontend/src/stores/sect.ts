@@ -74,7 +74,8 @@ export function useSect({ actions, cultivation, battle, story, chat, companions,
   const gaibangChoicePending = computed(() => promotion.value?.choosing ?? false)
   const gaibangFinalPending = computed(() => player.value.currentSectId === 'gaibang' && promotion.value?.finale)
   const canPromoteSect = computed(() => promotion.value?.available ?? false)
-  const canSaluteSect = computed(() => IS_MOCK_MODE || player.value.sectSaluteDay !== huashanDay(onlineTime.value))
+  const canSaluteSect = computed(() => !!currentSect.value
+    && player.value.sectSaluteDay !== huashanDay(IS_MOCK_MODE ? nowTick.value : onlineTime.value))
   const canBegToday = computed(() => player.value.gaibangBeggingDay !== huashanDay(IS_MOCK_MODE ? nowTick.value : onlineTime.value))
   const unclaimedSectEquipment = computed(() => currentSect.value
     ? sectEquipmentRewardIds(currentSect.value.id, player.value.sectRank).filter((id) => !ownedItemIds.value.includes(id)) : [])
@@ -153,6 +154,7 @@ export function useSect({ actions, cultivation, battle, story, chat, companions,
       }
     }, () => {
       const gained = sectContributionGain(60, currentLoadout.value)
+      player.value.sectSaluteDay = huashanDay(Date.now())
       player.value.qiExp += SECT_SALUTE_QI
       player.value.sectContribution += gained
       record(`首席弟子「${sect.chiefPlayerName}」`, SECT_SALUTE_QI, gained)
@@ -354,7 +356,7 @@ export function useSect({ actions, cultivation, battle, story, chat, companions,
         if (newRank > rank || finale) settleSectPromotion(sect, newRank)
         if (exam?.completionFlag && !storyFlags.value.includes(exam.completionFlag)) storyFlags.value.push(exam.completionFlag)
         if (branch) setGaibangBranch(branch)
-      })
+      }, undefined, true)
     })
   }
 

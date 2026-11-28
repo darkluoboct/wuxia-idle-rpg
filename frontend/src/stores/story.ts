@@ -274,7 +274,7 @@ export function useStory({ cultivation, battle, actions }: {
       environment: { ...battleEnvironmentAt(player.value.currentMapId), ...encounter.environment },
     })
     addAdventureObjective(report, tpl, encounter)
-    startLocalBattle(report, null, complete)
+    startLocalBattle(report, null, complete, undefined, true)
   }
 
   function resolveAdventure(choice: 'A' | 'B') {
@@ -339,8 +339,9 @@ export function useStory({ cultivation, battle, actions }: {
           items: drops,
         },
       })
+      const firstClear = chapterId >= player.value.maxChapterId && !claimedNodeIds.value.includes(chapterId)
       // 主线进度与首通剧情在战斗演绎结束后统一结算（见 finishBattleSettlement）
-      startLocalBattle(report, chapterId, null, staging)
+      startLocalBattle(report, chapterId, null, staging, firstClear)
     })
   }
 
