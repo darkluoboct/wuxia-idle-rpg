@@ -7,6 +7,7 @@ import {
   appraiseGhostCurio as settleGhostAppraisal,
   GHOST_APPRAISAL_SWORD,
   ghostAppraisalCost,
+  ghostCurioRemaining,
   recipeForPlayer,
 } from '../../../shared/player.ts'
 import { usePlayerStore } from './playerStore'
@@ -45,9 +46,11 @@ export function useMarket({ actions, cultivation }: {
     !player.value.ghostMarketPurchases?.includes(entry.id) && !ownedItemIds.value.includes(entry.itemId) && !learnedSkills.value[entry.itemId]))
 
   const ghostAppraiseCost = computed(() => ghostAppraisalCost(currentLoadout.value))
+  /** 鬼市鉴宝当日剩余次数（北京时间零点重置） */
+  const ghostCurioLeft = computed(() => ghostCurioRemaining(player.value, Math.max(worldTime.value, Date.now())))
 
   function appraiseGhostCurio(masked = player.value.wearingMask) {
-    function announce({ spentSilver, swordFound, inspection, evasionPercent, karmaDelta }: GhostAppraisalResult) {
+    function announce({ spentSilver, swordFound, inspection, evasionPercent, karmaDelta, reward, remainingToday }: GhostAppraisalResult) {
       if (inspection !== 'NONE') {
         const caught = inspection === 'CAUGHT'
         appendLog('JIANGHU', [
@@ -66,11 +69,13 @@ export function useMarket({ actions, cultivation }: {
         showToast(`在旧物摊找到了「${item.name}」！`, 'gold')
         return
       }
+      const left = remainingToday === undefined ? '' : `今日还可鉴宝 ${remainingToday} 次。`
+      const found = reward ? `${reward.name}${reward.qty > 1 ? ` ×${reward.qty}` : ''}` : ''
       appendLog('JIANGHU', [
         { type: 'tag', text: '鬼市淘货', tone: 'purple' },
-        { type: 'text', text: ' 你洗去旧瓷瓶泥垢，内藏一枚桃花岛【九花玉露丸】与前人练功心得（真气 +2,200）！' },
+        { type: 'text', text: found ? ` 你洗去旧瓷瓶泥垢，内藏一份${found}，花 ${spentSilver} 两收入囊中。${left}` : ` 你翻遍旧物摊，这回没淘到值钱物件。${left}` },
       ])
-      showToast('找到 1 枚九花玉露丸，真气 +2,200。', 'gold')
+      showToast(found ? `淘得${found}。${left}` : `空手而归。${left}`, found ? 'gold' : 'info')
     }
     return actions.run('appraise', { masked }, announce, () => {
       const now = Date.now()
@@ -418,6 +423,7 @@ export function useMarket({ actions, cultivation }: {
     ghostListings,
     ghostListingPrice,
     ghostAppraiseCost,
+    ghostCurioLeft,
     appraiseGhostCurio,
     buyMarketListing,
   }

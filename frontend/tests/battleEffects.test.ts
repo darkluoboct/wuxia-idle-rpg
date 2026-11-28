@@ -1862,7 +1862,7 @@ describe('P0 KILL_QI_GAIN 防 PVP 触发与战内掉落门控', () => {
     const pvpEvents: BattleEventDTO[] = []
     resolveKillRewards(
       [{ unit: { ...baseUnit, slot: 'ENEMY_MAIN', isPlayer: true, maxHp: 5000, hp: 0 }, atk: 200, shield: 0, defeat: { round: 1, actorSlot: 'ALLY_MAIN' } }],
-      [{ fighter: { unit: baseUnit, shield: 0 }, hp: baseUnit.maxHp, rage: 0, effects }],
+      [{ fighter: { unit: baseUnit }, hp: baseUnit.maxHp, rage: 0, effects }],
       1,
       pvpEvents,
     )
@@ -1871,7 +1871,7 @@ describe('P0 KILL_QI_GAIN 防 PVP 触发与战内掉落门控', () => {
     const pveEvents: BattleEventDTO[] = []
     resolveKillRewards(
       [{ unit: { ...baseUnit, slot: 'ENEMY_MAIN', isPlayer: false, maxHp: 5000, hp: 0 }, atk: 200, shield: 0, defeat: { round: 1, actorSlot: 'ALLY_MAIN' } }],
-      [{ fighter: { unit: baseUnit, shield: 0 }, hp: baseUnit.maxHp, rage: 0, effects }],
+      [{ fighter: { unit: baseUnit }, hp: baseUnit.maxHp, rage: 0, effects }],
       1,
       pveEvents,
     )

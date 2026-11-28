@@ -2730,12 +2730,11 @@ export function registerGame(app: FastifyInstance, rooms: ReturnType<typeof regi
       const { rows: [lot] } = await client.query<AuctionRow>('SELECT * FROM ghost_auctions WHERE day = $1 FOR UPDATE', [day])
       if (now >= Number(lot.closes_at)) throw new GameError(409, 'AUCTION_CLOSED', '今晚的暗拍已经落槌')
       if (ownsAuctionLot(lot.item_id, learnedSkills, ownedItemIds)) throw new GameError(409, 'AUCTION_OWNED', '你已拥有这件拍品')
-      const placed = placeAuctionBid({ price: lot.price, bids: lot.bids, leader: lot.leader_id, leaderMax: lot.leader_max ?? lot.price }, player.id, maxPrice)
-      if ('error' in placed) throw new GameError(409, 'AUCTION_BID_TOO_LOW', placed.error)
-      // 非领先者须真实持有心理价元宝（防止 0 元宝抬价、探测心理价与恶意顺延）；领先者加码校验差额
-      const requiredBalance = lot.leader_id === player.id ? Math.max(0, maxPrice - (lot.leader_max ?? lot.price)) : maxPrice
-      if (player.goldIngot < requiredBalance || player.goldIngot < placed.charge) {
-        throw new GameError(409, 'INGOT_INSUFFICIENT', `元宝不足：心理价需至少持有 ${Math.max(requiredBalance, placed.charge)} 元宝`)
+      // 透传 bidderBalance：非领先者须真实持有心理价元宝（防止 0 元宝抬价、探测心理价与恶意顺延），领先者加码校验差额
+      const placed = placeAuctionBid({ price: lot.price, bids: lot.bids, leader: lot.leader_id, leaderMax: lot.leader_max ?? lot.price }, player.id, maxPrice, player.goldIngot)
+      if ('error' in placed) throw new GameError(409, placed.code ?? 'AUCTION_BID_TOO_LOW', placed.error)
+      if (player.goldIngot < placed.charge) {
+        throw new GameError(409, 'INGOT_INSUFFICIENT', `元宝不足：心理价需至少持有 ${placed.charge} 元宝`)
       }
 
       const related: Character[] = []

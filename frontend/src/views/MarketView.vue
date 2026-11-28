@@ -90,7 +90,7 @@ function fiveGreatsOpponent(p: (typeof fiveGreats)[0]) {
               <button class="flex items-center gap-2 text-sm" role="switch" :aria-checked="ghostMasked" :disabled="store.onlineActionBusy" @click="ghostMasked = !ghostMasked">
                 <span class="switch" :aria-checked="ghostMasked" /> 戴上蒙面巾
               </button>
-          <WorkbenchDialog title="鬼市鉴宝规则">              <p class="hint mt-1.5">正派门人未蒙面时可能被盘查，基础扣 25 点侠义。假面飘萍四件套鉴宝半价，子时可避开盘查。悟性或福缘达到 28，就能认出摊上的玄铁重剑。</p></WorkbenchDialog>
+          <WorkbenchDialog title="鬼市鉴宝规则">              <p class="hint mt-1.5">正派门人未蒙面时可能被盘查，基础扣 25 点侠义。假面飘萍四件套鉴宝半价，子时可避开盘查。悟性或福缘达到 28，就能认出摊上的玄铁重剑；已有重剑时改淘武学残页。每日限鉴宝 3 次，北京时间零点重置。</p></WorkbenchDialog>
         </header>
         <nav class="tabs shrink-0" role="tablist" aria-label="鬼市分区">
           <button v-for="part in (['暗拍与旧物','蒙面摊市','鬼市铁匠炉'] as const)" :key="part" class="tab" role="tab" :aria-selected="part === ghostArea" @click="ghostArea = part">{{ part }}</button>
@@ -102,8 +102,8 @@ function fiveGreatsOpponent(p: (typeof fiveGreats)[0]) {
         <p v-if="store.jianghuTitle?.marketDiscount" class="well p-3 text-sm text-ink2">{{ store.jianghuTitle.greetingText }}</p>
             <div class="workbench-toolbar justify-between">
               <h4 class="font-brush text-xl">鬼市旧物摊</h4>
-              <button class="btn btn-gold" :disabled="store.onlineActionBusy || !canAfford(store.ghostAppraiseCost)" @click="store.appraiseGhostCurio(ghostMasked)">
-                鉴宝 · {{ store.ghostAppraiseCost }} 两
+              <button class="btn btn-gold" :disabled="store.onlineActionBusy || !canAfford(store.ghostAppraiseCost) || store.ghostCurioLeft <= 0" @click="store.appraiseGhostCurio(ghostMasked)">
+                {{ store.ghostCurioLeft > 0 ? `鉴宝 · ${store.ghostAppraiseCost} 两（今日余 ${store.ghostCurioLeft} 次）` : '今日鉴宝次数已用完' }}
               </button>
             </div>
         <GhostAuction />

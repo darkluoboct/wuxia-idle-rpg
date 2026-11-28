@@ -625,7 +625,7 @@ describe('Lv.30 七派与散人基准平衡性仿真校验', () => {
               mode: 'PVP_HUASHAN',
               environment: calmEnv,
               lineup: [snapA, snapB],
-              huashan: options.huashan,
+              huashan: options.huashan || undefined,
               rng: seedRng(s * 97 + i * 13 + j * 31 + stance.length * 7),
             })
             if (r1.winner === 'ALLY') winsA++
@@ -636,7 +636,7 @@ describe('Lv.30 七派与散人基准平衡性仿真校验', () => {
               mode: 'PVP_HUASHAN',
               environment: calmEnv,
               lineup: [snapB, snapA],
-              huashan: options.huashan,
+              huashan: options.huashan || undefined,
               rng: seedRng(s * 97 + i * 13 + j * 31 + stance.length * 7 + 1),
             })
             if (r2.winner === 'ENEMY') winsA++
@@ -747,7 +747,7 @@ describe('Lv.30 七派与散人基准平衡性仿真校验', () => {
               mode: 'PVP_HUASHAN',
               environment: calmEnv,
               lineup: [pSnap, oSnap],
-              huashan,
+              huashan: huashan || undefined,
               rng: seedRng(s * 73 + i * 19 + stance.length * 7),
             })
             if (r1.winner === 'ALLY') wins++
@@ -757,7 +757,7 @@ describe('Lv.30 七派与散人基准平衡性仿真校验', () => {
               mode: 'PVP_HUASHAN',
               environment: calmEnv,
               lineup: [oSnap, pSnap],
-              huashan,
+              huashan: huashan || undefined,
               rng: seedRng(s * 73 + i * 19 + stance.length * 7 + 1),
             })
             if (r2.winner === 'ENEMY') wins++

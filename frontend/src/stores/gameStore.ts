@@ -475,6 +475,7 @@ export const useGameStore = defineStore('wuxiaGame', () => {
     giftCompanionInInn: companions.giftCompanionInInn,
     innGiftGain: playerStore.innGiftGain,
     ghostAppraiseCost: market.ghostAppraiseCost,
+    ghostCurioLeft: market.ghostCurioLeft,
     appraiseGhostCurio: market.appraiseGhostCurio,
     buyMarketListing: market.buyMarketListing,
     auctionBoard: market.auctionBoard,
