@@ -46,7 +46,7 @@ CREATE INDEX IF NOT EXISTS player_activity_limits_day ON player_activity_limits 
 CREATE TABLE IF NOT EXISTS player_match_cooldowns (
   player_id uuid NOT NULL REFERENCES players(id) ON DELETE CASCADE,
   scope text NOT NULL,
-  target_id uuid NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+  target_id uuid NOT NULL,
   last_at bigint NOT NULL,
   PRIMARY KEY (player_id, scope, target_id)
 );

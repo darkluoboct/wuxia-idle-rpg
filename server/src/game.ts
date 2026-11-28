@@ -2477,7 +2477,10 @@ export function registerGame(app: FastifyInstance, rooms: ReturnType<typeof regi
     if (typeof masked !== 'boolean') throw new GameError(400, 'INVALID_GHOST_MASK', '请选择是否蒙面')
     const result = appraiseGhostCurio(character.player, activeLoadout(character), character.ownedItemIds.includes(GHOST_APPRAISAL_SWORD),
       masked, now, (delta) => changeKarma(character, delta, now))
-    if ('error' in result) throw new GameError(409, 'SILVER_INSUFFICIENT', result.error)
+    if ('error' in result) {
+      const code = 'code' in result && typeof result.code === 'string' ? result.code : 'SILVER_INSUFFICIENT'
+      throw new GameError(409, code, result.error)
+    }
     if (result.swordFound) await grantItems(client, character, [GHOST_APPRAISAL_SWORD])
     return { result, changed: true }
   }))

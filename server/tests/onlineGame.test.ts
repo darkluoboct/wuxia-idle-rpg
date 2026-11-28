@@ -33,7 +33,7 @@ import type { AdminAuditDTO, AdminChatMessageDTO, AdminDashboardDTO, AdminDelete
 import { RAID_LEND, raidLendQi } from '../../shared/mirror.ts'
 import { registerHealth } from '../src/health.ts'
 import { GameError, requestFingerprint, TRUST_PROXY } from '../src/http.ts'
-import { runMigrations } from '../src/migrate.ts'
+import { runMigrations, splitSqlStatements } from '../src/migrate.ts'
 
 const connection = process.env.GAME_TEST_DATABASE_URL ?? process.env.STORY_TEST_DATABASE_URL
 
@@ -2618,13 +2618,13 @@ describe('联机战斗', { skip: connection ? false : '请设置 GAME_TEST_DATAB
     await profile(rookie.id, { level: 1, qiExp: 100_000 })
     await db.query('UPDATE player_skills SET mastery = $3 WHERE player_id = $1 AND skill_id = $2', [rookie.id, skillId, capLv1])
 
-    const blocked = await rookie.post('/skill/upgrade', { skillId })
+    const blocked = await rookie.post('/skill/upgrade', { skillId, expectedMastery: capLv1 })
     assert.deepEqual([blocked.statusCode, blocked.json().code], [409, 'SKILL_MASTERY_CAP'])
 
     // 提升角色等级后放行升重
     const nextLevel = Array.from({ length: 60 }, (_, idx) => idx + 2).find((lv) => getSkillMasteryCap(skill.tier, lv) > capLv1)!
     await profile(rookie.id, { level: nextLevel, qiExp: 100_000 })
-    const upgraded = await rookie.act('/skill/upgrade', { skillId })
+    const upgraded = await rookie.act('/skill/upgrade', { skillId, expectedMastery: capLv1 })
     assert.equal(upgraded.snapshot.learnedSkills[skillId], capLv1 + 1)
 
     // 战内词条防复刷：装备击杀回真气饰品，首通入账，复刷不再入账
@@ -2891,5 +2891,21 @@ describe('P0 无库基础组件测试', () => {
     } finally {
       await app.close()
     }
+  })
+
+  it('splitSqlStatements 正确拆分多条 CONCURRENTLY 语句并保留注释/字符串/美元引用中的分号', () => {
+    const sql = `
+      -- no-transaction; comment with semicolon
+      CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_a ON players (id) WHERE nickname <> 'a;b';
+      /* block /* nested; */ comment; */
+      CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_b ON players (created_at);
+      DO $$ BEGIN PERFORM 'x;y'; END $$;
+      -- trailing comment only
+    `
+    const stmts = splitSqlStatements(sql)
+    assert.equal(stmts.length, 3)
+    assert.match(stmts[0], /idx_a.*'a;b'$/)
+    assert.match(stmts[1], /idx_b/)
+    assert.match(stmts[2], /^DO \$\$/)
   })
 })
