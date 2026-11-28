@@ -102,6 +102,8 @@ export interface PlayerDTO {
   mapArrivedAt?: number
   escortDart?: { mapId: string; silver: number; endsAt: number; robbed?: true }
   ghostMarketPurchases?: string[]
+  ghostCurioDay?: string            // 鬼市鉴宝最近一次计数日期（北京时间 YYYY-MM-DD）
+  ghostCurioCount?: number          // 鬼市鉴宝当日已鉴宝次数
   innVisits?: { day: number; gifts: Record<string, { tea: number; gift: number }> }
   snakeFeedingRecipe?: true
   lastCityInspectionAt?: number
@@ -732,12 +734,21 @@ export type ArtifactAction = { action: 'challenge'; itemId: string; holderId: st
 
 export type ArtifactResult = { action: 'challenge'; report: BattleReportDTO; won: boolean; attemptsLeft: number }
 
+export interface GhostAppraisalReward {
+  kind: 'HERB' | 'FRAGMENT' | 'SILVER'
+  id?: string
+  name: string
+  qty: number
+}
+
 export interface GhostAppraisalResult {
   spentSilver: number
   swordFound: boolean
   inspection: 'NONE' | 'EVADED' | 'CAUGHT'
   evasionPercent: number
   karmaDelta: number
+  reward?: GhostAppraisalReward
+  remainingToday?: number
 }
 
 export interface InnGiftResult {

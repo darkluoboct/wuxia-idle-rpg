@@ -39,7 +39,7 @@ export const baseCompanion = (id: string) => COMPANIONS[id] && companionView(COM
 
 export function fight(patch: Partial<LoadoutPresetDTO> = {}, options: Partial<Parameters<typeof simulateServerBattle>[0]> = {}) {
   return simulateServerBattle({
-    sceneTitle: '词条试招', mode: 'SOLO_STORY', player, enemyMain: enemy, surviveRounds: 2,
+    sceneTitle: '词条试招', mode: 'SOLO_STORY', player, enemyMain: enemy, surviveRounds: 2, combatRng: () => 0.99,
     ...options,
     loadout: { ...loadout, ...patch },
   })

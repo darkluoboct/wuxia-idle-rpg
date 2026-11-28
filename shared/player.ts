@@ -573,6 +573,20 @@ export function canReceiveSnakeRecipe(player: PlayerDTO, preset: LoadoutPresetDT
 }
 
 export const GHOST_APPRAISAL_SWORD = 'xuantie_heavysword'
+export const GHOST_CURIO_DAILY_LIMIT = 3
+const BEIJING_OFFSET_MS = 8 * 3_600_000
+/** 已有玄铁重剑后鉴宝可淘到的残卷池（良品/凡品，严守 19 册红线：不产真气、不产橙品战丹） */
+export const GHOST_CURIO_FRAGMENTS = ['pikong_zhang', 'fengmo_zhang', 'xiaoyao_you', 'jinyan_gong', 'wuhu_duanmen_dao', 'kuangfeng_daofa'] as const
+
+export function ghostCurioDayKey(now: number): string {
+  return new Date(now + BEIJING_OFFSET_MS).toISOString().slice(0, 10)
+}
+
+export function ghostCurioRemaining(player: Pick<PlayerDTO, 'ghostCurioDay' | 'ghostCurioCount'>, now: number): number {
+  const today = ghostCurioDayKey(now)
+  const used = player.ghostCurioDay === today ? (player.ghostCurioCount ?? 0) : 0
+  return Math.max(0, GHOST_CURIO_DAILY_LIMIT - used)
+}
 
 export function hasGhostCostume(preset: LoadoutPresetDTO) {
   return (resolveBattleLoadout(preset).setCounts.get('jiamian_piaoping') ?? 0) >= 4
@@ -585,7 +599,12 @@ export function ghostAppraisalCost(preset: LoadoutPresetDTO) {
 export function appraiseGhostCurio(
   player: PlayerDTO, preset: LoadoutPresetDTO, ownsSword: boolean, masked: boolean, now: number,
   changeKarma: (delta: number) => number, rng = Math.random,
-): GhostAppraisalResult | { error: string } {
+): GhostAppraisalResult | { error: string; code?: 'GHOST_CURIO_LIMIT' } {
+  const today = ghostCurioDayKey(now)
+  const used = player.ghostCurioDay === today ? (player.ghostCurioCount ?? 0) : 0
+  if (used >= GHOST_CURIO_DAILY_LIMIT) {
+    return { error: `今日鬼市鉴宝已达 ${GHOST_CURIO_DAILY_LIMIT} 次上限，明日零点后再来。`, code: 'GHOST_CURIO_LIMIT' }
+  }
   const cost = ghostAppraisalCost(preset)
   if (player.silver < cost) return { error: `鉴宝需花费 ${cost} 两纹银。` }
 
@@ -603,12 +622,19 @@ export function appraiseGhostCurio(
   const karmaDelta = inspection === 'CAUGHT' ? changeKarma(-25) : 0
   player.wearingMask = masked
   player.silver -= cost
+  player.ghostCurioDay = today
+  player.ghostCurioCount = used + 1
+  const remainingToday = Math.max(0, GHOST_CURIO_DAILY_LIMIT - player.ghostCurioCount)
+  let reward: GhostAppraisalResult['reward']
   if (!swordFound) {
-    const medicines = player.battleMedicines ??= {}
-    medicines.jiuhua_yulu_wan = (medicines.jiuhua_yulu_wan ?? 0) + 1
-    player.qiExp += 2200
+    const idx = Math.min(GHOST_CURIO_FRAGMENTS.length - 1, Math.max(0, Math.floor(rng() * GHOST_CURIO_FRAGMENTS.length)))
+    const skillId = GHOST_CURIO_FRAGMENTS[idx]
+    const fragments = player.skillFragments ??= {}
+    fragments[skillId] = (fragments[skillId] ?? 0) + 1
+    const skillName = SKILLS[skillId]?.name ?? skillId
+    reward = { kind: 'FRAGMENT', id: skillId, name: `《${skillName}》残页`, qty: 1 }
   }
-  return { spentSilver: cost, swordFound, inspection, evasionPercent, karmaDelta }
+  return { spentSilver: cost, swordFound, inspection, evasionPercent, karmaDelta, reward, remainingToday }
 }
 
 export function coCultivationRate(soloQiPerHour: number) {

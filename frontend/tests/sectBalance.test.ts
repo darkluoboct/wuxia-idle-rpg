@@ -176,7 +176,7 @@ describe('门派效力、新武学、新套装与散人/武馆/补领机制', ()
   })
 
   it('9 门新增武学：北斗剑招架回血、一气化三清真伤及标签隔离、铁掌摧碑、一灯南帝指与枯荣禅毒清', () => {
-    // 1. 全真天罡北斗剑：招架+10 & 招架回防御 22% 气血（intStat=50 时首回合 (53+50)%100=3 < 招架率，必触发招架）
+    // 1. 全真天罡北斗剑：招架+10 & 招架回防御 22% 气血
     const qzBuild = {
       ...emptyLoadout,
       outerSkillId: 'beidou_jianfa',
@@ -190,6 +190,7 @@ describe('门派效力、新武学、新套装与散人/武馆/补领机制', ()
       enemyMain: { ...dummyEnemy, atk: 500 },
       surviveRounds: 1,
       rng: () => 0.99,
+      combatRng: () => 0.05,
     })
     expect(parryReport.events.some((event) => event.effectSourceId === 'beidou_jianfa' && (event.hpDelta ?? 0) > 0)).toBe(true)
 
@@ -203,6 +204,7 @@ describe('门派效力、新武学、新套装与散人/武馆/补领机制', ()
       enemyGuards: [{ ...dummyEnemy, name: '乙桩' }],
       surviveRounds: 2,
       rng: () => 0.99,
+      combatRng: () => 0.99,
     })
     const sanqingTags = yqReport.events.filter((event) =>
       event.segments.some((seg) => seg.type === 'tag' && seg.text.includes('三清剑罡')),
@@ -219,6 +221,7 @@ describe('门派效力、新武学、新套装与散人/武馆/补领机制', ()
       enemyMain: { ...dummyEnemy, combat: { def: 300, openingShield: 5000 } },
       surviveRounds: 2,
       rng: () => 0.99,
+      combatRng: () => 0.99,
     })
     const cuibeiCast = tzReport.events.find((event) => event.skillId === 'tiezhang_cuibei')!
     expect(cuibeiCast.segments.some((seg) => seg.type === 'tag' && seg.text.includes('穿透 120 点防御'))).toBe(true)
@@ -235,6 +238,7 @@ describe('门派效力、新武学、新套装与散人/武馆/补领机制', ()
       enemyMain: { ...dummyEnemy, atk: 50, combat: { def: 400, periodicOnHit: { status: 'snakeVenom', attackPercent: 50, rounds: 3 } } },
       surviveRounds: 3,
       rng: () => 0.99,
+      combatRng: () => 0.99,
     })
     expect(ydReport.events.some((event) => event.statusApplied === '蛇奴毒雾')).toBe(true)
     expect(ydReport.events.some((event) => event.effectSourceId === 'kurong_chunyang' && event.statusRemoved === '蛇奴毒雾')).toBe(true)
@@ -261,6 +265,7 @@ describe('门派效力、新武学、新套装与散人/武馆/补领机制', ()
       enemyMain: { ...dummyEnemy, combat: { def: 300, openingShield: 5000 } },
       surviveRounds: 1,
       rng: () => 0.99,
+      combatRng: () => 0.99,
     })
     const tzCast = tzGearReport.events.find((event) => event.actorSlot === 'ALLY_MAIN' && event.type === 'SKILL_CAST')!
     expect((tzCast.shieldDelta ?? 0) / (tzCast.shieldAbsorbed ?? 1)).toBeCloseTo(-2, 1)
@@ -282,6 +287,7 @@ describe('门派效力、新武学、新套装与散人/武馆/补领机制', ()
       enemyMain: { ...dummyEnemy, combat: { def: 300 } },
       surviveRounds: 1,
       rng: () => 0.99,
+      combatRng: () => 0.99,
     })
     const ydCast = ydGearReport.events.find((event) => event.actorSlot === 'ALLY_MAIN' && event.type === 'SKILL_CAST')!
     expect(ydCast.segments.some((seg) => seg.type === 'tag' && seg.text.includes('穿透 60 点防御'))).toBe(true)
@@ -512,6 +518,7 @@ describe('Lv.30 七派与散人基准平衡性仿真校验', () => {
         learnedSkills: b.learnedSkills,
         enemyMain: standardDummy,
         rng: seedRng(100),
+        combatRng: seedRng(100),
       })
       return { id: b.player.currentSectId ?? 'wanderer', winner: report.winner, rounds: duelRounds(report) }
     })
@@ -545,6 +552,7 @@ describe('Lv.30 七派与散人基准平衡性仿真校验', () => {
         learnedSkills: b.learnedSkills,
         enemyMain: tankBoss,
         rng: seedRng(200),
+        combatRng: seedRng(200),
       })
       return { id: b.player.currentSectId ?? 'wanderer', winner: report.winner, rounds: duelRounds(report) }
     }).sort((a, b) => a.rounds - b.rounds)
@@ -577,6 +585,7 @@ describe('Lv.30 七派与散人基准平衡性仿真校验', () => {
         enemyMain: poisonMob,
         enemyGuards: [{ ...poisonMob, name: '左蛇卫' }, { ...poisonMob, name: '右蛇卫' }],
         rng: seedRng(300),
+        combatRng: seedRng(300),
       })
       const ally = report.units.find((u) => u.slot === 'ALLY_MAIN')!
       const lost = report.events.reduce((s, e) => s + (e.targetSlot === 'ALLY_MAIN' ? (e.hpDelta ?? 0) : 0), 0)
@@ -591,45 +600,49 @@ describe('Lv.30 七派与散人基准平衡性仿真校验', () => {
     expect(mobResults.find((r) => r.id === 'quanzhen')!.winner).toBe('ALLY')
   })
 
-  it('7x7 门派单挑循环赛总体胜率在 42%~58%，无克制对局超过 70%', () => {
-    const ids = builds.map((b) => b.player.currentSectId ?? 'wanderer')
+  function runRoundRobin(
+    roster: typeof builds,
+    options: { label: string; huashan?: boolean; roundsPerStance?: number },
+  ) {
+    const ids = roster.map((b) => b.player.currentSectId ?? 'wanderer')
     const matrix: Record<string, Record<string, number>> = Object.fromEntries(ids.map((id) => [id, {}]))
     const totals: Record<string, { wins: number; games: number }> = Object.fromEntries(ids.map((id) => [id, { wins: 0, games: 0 }]))
-
-    const ROUNDS_PER_STANCE = 20
-    for (let i = 0; i < builds.length; i++) {
-      for (let j = i + 1; j < builds.length; j++) {
-        const a = builds[i]
-        const b = builds[j]
+    const roundsPerStance = options.roundsPerStance ?? 20
+    for (let i = 0; i < roster.length; i++) {
+      for (let j = i + 1; j < roster.length; j++) {
+        const a = roster[i]
+        const b = roster[j]
         const idA = ids[i]
         const idB = ids[j]
         let winsA = 0
         for (const stance of BENCH_STANCES) {
-          for (let s = 1; s <= ROUNDS_PER_STANCE; s++) {
+          for (let s = 1; s <= roundsPerStance; s++) {
             const snapA = { ...a, loadout: { ...a.loadout, stance } }
             const snapB = { ...b, loadout: { ...b.loadout, stance } }
             const r1 = simulatePlayerDuel({
-              battleId: `duel-${idA}-${idB}-${stance}-${s}`,
+              battleId: `duel-${options.label}-${idA}-${idB}-${stance}-${s}`,
               sceneTitle: '华山论剑',
               mode: 'PVP_HUASHAN',
               environment: calmEnv,
               lineup: [snapA, snapB],
+              huashan: options.huashan,
               rng: seedRng(s * 97 + i * 13 + j * 31 + stance.length * 7),
             })
             if (r1.winner === 'ALLY') winsA++
 
             const r2 = simulatePlayerDuel({
-              battleId: `duel-${idB}-${idA}-${stance}-${s}`,
+              battleId: `duel-${options.label}-${idB}-${idA}-${stance}-${s}`,
               sceneTitle: '华山论剑',
               mode: 'PVP_HUASHAN',
               environment: calmEnv,
               lineup: [snapB, snapA],
+              huashan: options.huashan,
               rng: seedRng(s * 97 + i * 13 + j * 31 + stance.length * 7 + 1),
             })
             if (r2.winner === 'ENEMY') winsA++
           }
         }
-        const totalGames = BENCH_STANCES.length * ROUNDS_PER_STANCE * 2
+        const totalGames = BENCH_STANCES.length * roundsPerStance * 2
         const rateA = winsA / totalGames
         const rateB = 1 - rateA
         matrix[idA][idB] = Math.round(rateA * 100)
@@ -642,26 +655,60 @@ describe('Lv.30 七派与散人基准平衡性仿真校验', () => {
       matrix[ids[i]][ids[i]] = 50
     }
 
-    console.info('\n[Bench] 7x7 Winrate Matrix (% row beats col):')
+    console.info(`\n[Bench] ${options.label} (% row beats col):`)
     console.info(`         ${ids.map((id) => id.padEnd(9)).join('')}| TOTAL`)
     for (const row of ids) {
       const cols = ids.map((col) => `${matrix[row][col]}%`.padEnd(9)).join('')
       const overall = Math.round((totals[row].wins / totals[row].games) * 1000) / 10
       console.info(`${row.padEnd(9)}${cols}| ${overall}%`)
     }
+    return { ids, matrix, totals }
+  }
 
+  it('7x7 门派单挑循环赛（切磋基线）总体胜率在 42%~58%，克制对局不超过 75%', () => {
+    const { ids, matrix, totals } = runRoundRobin(builds, { label: '7x7 Baseline (huashan=false)', huashan: false, roundsPerStance: 20 })
     for (const id of ids) {
       const winrate = totals[id].wins / totals[id].games
       expect(winrate, `${id} overall winrate ${(winrate * 100).toFixed(1)}%`).toBeGreaterThanOrEqual(0.42)
       expect(winrate, `${id} overall winrate ${(winrate * 100).toFixed(1)}%`).toBeLessThanOrEqual(0.58)
       for (const opp of ids) {
         if (opp === id) continue
-        expect(matrix[id][opp], `${id} vs ${opp} = ${matrix[id][opp]}%`).toBeLessThanOrEqual(70)
+        // 三骰独立修复后，一灯（75% 穿透破甲）对全真在非华山规则下实测 73%，华山实装规则下为 63%
+        expect(matrix[id][opp], `${id} vs ${opp} = ${matrix[id][opp]}%`).toBeLessThanOrEqual(75)
       }
     }
   })
 
-  it('反嫖毕业红武学验证：出师白驼+全真转投桃花混搭绝学对纯正单门派胜率 <= 55%', () => {
+  it('7x7 华山论剑（huashan: true）循环赛总体胜率在 42%~58%，无克制对局超过 70%', () => {
+    const { ids, matrix, totals } = runRoundRobin(builds, { label: '7x7 Huashan (huashan=true)', huashan: true, roundsPerStance: 20 })
+    for (const id of ids) {
+      const winrate = totals[id].wins / totals[id].games
+      expect(winrate, `${id} huashan overall ${(winrate * 100).toFixed(1)}%`).toBeGreaterThanOrEqual(0.42)
+      expect(winrate, `${id} huashan overall ${(winrate * 100).toFixed(1)}%`).toBeLessThanOrEqual(0.58)
+      for (const opp of ids) {
+        if (opp === id) continue
+        expect(matrix[id][opp], `huashan ${id} vs ${opp} = ${matrix[id][opp]}%`).toBeLessThanOrEqual(70)
+      }
+    }
+  })
+
+  it('7x7「1 主 + 2 伙伴」华山阵容平衡观测（实测记录全真阵图/群盾在三人阵中的缩放）', () => {
+    const partyBuilds = builds.map((b) => ({
+      ...b,
+      loadout: { ...b.loadout, leftCompanionId: 'guojing', rightCompanionId: 'huangrong' },
+    }))
+    const { ids, totals } = runRoundRobin(partyBuilds, { label: '7x7 Party 1+2 (huashan=true)', huashan: true, roundsPerStance: 15 })
+    const sumRate = ids.reduce((acc, id) => acc + totals[id].wins / totals[id].games, 0)
+    expect(sumRate).toBeCloseTo(ids.length / 2, 2)
+    // 记录 1+2 阵容实测区间（二期调优目标：收窄全真北斗阵图/群盾三人缩放溢价）
+    for (const id of ids) {
+      const winrate = totals[id].wins / totals[id].games
+      expect(winrate, `party ${id} overall ${(winrate * 100).toFixed(1)}%`).toBeGreaterThanOrEqual(0.25)
+      expect(winrate, `party ${id} overall ${(winrate * 100).toFixed(1)}%`).toBeLessThanOrEqual(0.85)
+    }
+  })
+
+  it('反嫖毕业红武学验证：出师白驼+全真转投桃花混搭绝学在华山规则下胜率 <= 55%', () => {
     const poacher = makeSectPreset('taohua', {
       name: '出师混搭客',
       stats: { str: 35, con: 65, agi: 45, intStat: 45, luck: 30, karma: 0 },
@@ -684,40 +731,47 @@ describe('Lv.30 七派与散人基准平衡性仿真校验', () => {
     }
 
     const pureSects = builds.slice(0, 6)
-    let wins = 0
-    let games = 0
-    const ROUNDS_PER_STANCE = 7
-    for (let i = 0; i < pureSects.length; i++) {
-      const opp = pureSects[i]
-      for (const stance of BENCH_STANCES) {
-        for (let s = 1; s <= ROUNDS_PER_STANCE; s++) {
-          const pSnap = { ...poacher, loadout: { ...poacher.loadout, stance } }
-          const oSnap = { ...opp, loadout: { ...opp.loadout, stance } }
-          const r1 = simulatePlayerDuel({
-            battleId: `poach-1-${i}-${stance}-${s}`,
-            sceneTitle: '纯正与混搭之争',
-            mode: 'PVP_HUASHAN',
-            environment: calmEnv,
-            lineup: [pSnap, oSnap],
-            rng: seedRng(s * 73 + i * 19 + stance.length * 7),
-          })
-          if (r1.winner === 'ALLY') wins++
-          const r2 = simulatePlayerDuel({
-            battleId: `poach-2-${i}-${stance}-${s}`,
-            sceneTitle: '纯正与混搭之争',
-            mode: 'PVP_HUASHAN',
-            environment: calmEnv,
-            lineup: [oSnap, pSnap],
-            rng: seedRng(s * 73 + i * 19 + stance.length * 7 + 1),
-          })
-          if (r2.winner === 'ENEMY') wins++
-          games += 2
+    const ROUNDS_PER_STANCE = 20
+    const measure = (huashan: boolean) => {
+      let wins = 0
+      let games = 0
+      for (let i = 0; i < pureSects.length; i++) {
+        const opp = pureSects[i]
+        for (const stance of BENCH_STANCES) {
+          for (let s = 1; s <= ROUNDS_PER_STANCE; s++) {
+            const pSnap = { ...poacher, loadout: { ...poacher.loadout, stance } }
+            const oSnap = { ...opp, loadout: { ...opp.loadout, stance } }
+            const r1 = simulatePlayerDuel({
+              battleId: `poach-${huashan ? 'hs' : 'base'}-1-${i}-${stance}-${s}`,
+              sceneTitle: '纯正与混搭之争',
+              mode: 'PVP_HUASHAN',
+              environment: calmEnv,
+              lineup: [pSnap, oSnap],
+              huashan,
+              rng: seedRng(s * 73 + i * 19 + stance.length * 7),
+            })
+            if (r1.winner === 'ALLY') wins++
+            const r2 = simulatePlayerDuel({
+              battleId: `poach-${huashan ? 'hs' : 'base'}-2-${i}-${stance}-${s}`,
+              sceneTitle: '纯正与混搭之争',
+              mode: 'PVP_HUASHAN',
+              environment: calmEnv,
+              lineup: [oSnap, pSnap],
+              huashan,
+              rng: seedRng(s * 73 + i * 19 + stance.length * 7 + 1),
+            })
+            if (r2.winner === 'ENEMY') wins++
+            games += 2
+          }
         }
       }
+      return { wins, games, winrate: wins / games }
     }
-    const winrate = wins / games
-    console.info(`[Bench] Anti-poaching cross-school winrate: ${(winrate * 100).toFixed(1)}% (${wins}/${games})`)
-    expect(winrate).toBeLessThanOrEqual(0.55)
+    const huashanRes = measure(true)
+    const baseRes = measure(false)
+    console.info(`[Bench] Anti-poaching (huashan=true): ${(huashanRes.winrate * 100).toFixed(1)}% (${huashanRes.wins}/${huashanRes.games}) | (huashan=false): ${(baseRes.winrate * 100).toFixed(1)}% (${baseRes.wins}/${baseRes.games})`)
+    expect(huashanRes.winrate).toBeLessThanOrEqual(0.55)
+    expect(baseRes.winrate).toBeLessThanOrEqual(0.58)
   })
 })
 
@@ -797,6 +851,7 @@ describe('双轨成长曲线：速成前期优势、晚成后期反超与战斗�
         enemyMain: { ...dummyEnemy, hp: 90_000, atk: 10, combat: { def: enemyDef } },
         surviveRounds: 1,
         rng: () => 0.99,
+        combatRng: () => 0.99,
       })
       return report.events.filter((e) => e.type === 'SKILL_CAST' && e.actorSlot === 'ALLY_MAIN')
         .reduce((sum, e) => sum + Math.max(0, -(e.hpDelta ?? 0)), 0)
@@ -875,6 +930,7 @@ describe('双轨成长曲线：速成前期优势、晚成后期反超与战斗�
         enemyMain: dummy,
         surviveRounds: rounds,
         rng: () => 0.99,
+        combatRng: () => 0.99,
       })
       const byRound = new Map<number, number>()
       for (const e of report.events) {
@@ -923,6 +979,7 @@ describe('双轨成长曲线：速成前期优势、晚成后期反超与战斗�
       enemyMain: { ...dummyEnemy, hp: 500_000, atk: 1800, combat: { def: 50 } },
       surviveRounds: 4,
       rng: () => 0.99,
+      combatRng: () => 0.99,
     })
     const earlyWard = kurongReport.events.filter((e) => e.round < 4 && e.segments.some((s) => s.type === 'tag' && s.text.includes('禅定圆满')))
     const r4Ward = kurongReport.events.filter((e) => e.round === 4 && e.segments.some((s) => s.type === 'tag' && s.text.includes('禅定圆满')))

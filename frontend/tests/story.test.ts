@@ -175,7 +175,7 @@ describe('丐帮污净抉择与君山大会', () => {
       resumed.continueGame()
       expect(resumed.gaibangDishes.map((dish) => dish.prepared)).toEqual([true, true, true])
 
-      hero.updateLoadout({ stance: 'TAICHI', rightCompanionId: null })
+      hero.updateLoadout({ stance: 'TAICHI', outerSkillId: null, rightCompanionId: null })
       const preset = { ...hero.currentLoadout }
       const { qiExp, silver: beforeFight, sectContribution } = hero.player
       hero.challengeSectPromotion()

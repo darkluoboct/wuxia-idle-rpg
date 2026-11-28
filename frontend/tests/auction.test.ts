@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { SKILLS } from '@/config/gameData'
 import { claimDailyIngot, DAILY_TASKS, INGOT } from '../../shared/economy.ts'
-import { AUCTION_BID_STEP, AUCTION_MASK_COUNT, AUCTION_SOFT_CLOSE_MS, auctionDay, auctionDividend, auctionDividendAt, auctionLot, auctionWindow, bidderMask, placeAuctionBid } from '../../shared/ghostAuction.ts'
+import { AUCTION_BID_STEP, AUCTION_MASK_COUNT, AUCTION_MAX_EXTENSION_MS, AUCTION_SOFT_CLOSE_MS, auctionDay, auctionDividend, auctionDividendAt, auctionLot, auctionWindow, bidderMask, placeAuctionBid, softCloseAt } from '../../shared/ghostAuction.ts'
 import { newStore } from './helpers'
 
 const BEIJING = 8 * 3_600_000
@@ -25,26 +25,55 @@ describe('子时鬼市压轴暗拍', () => {
     expect(placeAuctionBid(empty, 'a', 250)).toEqual({ error: '心理价至少 300 元宝' })
     expect(placeAuctionBid(empty, 'a', 300.5)).toEqual({ error: '心理价要填整数元宝' })
     const first = placeAuctionBid(empty, 'a', 600)
-    expect(first).toMatchObject({ lot: { price: 300, bids: 1, leader: 'a', leaderMax: 600 }, charge: 600 })
+    expect(first).toMatchObject({ lot: { price: 300, bids: 1, leader: 'a', leaderMax: 600 }, charge: 600, requiredBalance: 600 })
     if ('error' in first) throw new Error(first.error)
-    // b 心理价 400 没压过：a 的代出价跟到 450，b 不冻结元宝
+    // b 心理价 400 没压过：a 的代出价跟到 450，b 不冻结元宝，但需具备 400 元宝财力
     const lower = placeAuctionBid(first.lot, 'b', 400)
     expect(lower).toEqual({
-      lot: { price: 450, bids: 3, leader: 'a', leaderMax: 600 }, charge: 0,
+      lot: { price: 450, bids: 3, leader: 'a', leaderMax: 600 }, charge: 0, requiredBalance: 400,
       entries: [{ bidder: 'b', amount: 400, proxy: false }, { bidder: 'a', amount: 450, proxy: true }],
     })
     if ('error' in lower) throw new Error(lower.error)
-    expect(placeAuctionBid(lower.lot, 'b', 600)).toMatchObject({ lot: { price: 600, leader: 'a' }, charge: 0 })
+    expect(placeAuctionBid(lower.lot, 'b', 600)).toMatchObject({ lot: { price: 600, leader: 'a' }, charge: 0, requiredBalance: 600 })
     // c 心理价 900 压过：当前价为 a 的心理价再加一口，a 冻结的 600 原数退还
     const higher = placeAuctionBid(lower.lot, 'c', 900)
     expect(higher).toEqual({
-      lot: { price: 600 + AUCTION_BID_STEP, bids: 5, leader: 'c', leaderMax: 900 }, charge: 900, refund: { to: 'a', ingot: 600 },
+      lot: { price: 600 + AUCTION_BID_STEP, bids: 5, leader: 'c', leaderMax: 900 }, charge: 900, requiredBalance: 900, refund: { to: 'a', ingot: 600 },
       entries: [{ bidder: 'a', amount: 600, proxy: true }, { bidder: 'c', amount: 650, proxy: false }],
     })
     if ('error' in higher) throw new Error(higher.error)
     // 领先者加码：只冻结差额，当前价不动
     expect(placeAuctionBid(higher.lot, 'c', 920)).toEqual({ error: `加码至少要到 ${900 + AUCTION_BID_STEP} 元宝` })
-    expect(placeAuctionBid(higher.lot, 'c', 1_000)).toEqual({ lot: { ...higher.lot, leaderMax: 1_000 }, charge: 100, entries: [] })
+    expect(placeAuctionBid(higher.lot, 'c', 1_000)).toEqual({ lot: { ...higher.lot, leaderMax: 1_000 }, charge: 100, requiredBalance: 100, entries: [] })
+  })
+
+  it('0 元宝或余额不足不得抬价/探测心理价，落槌顺延至多 30 分钟封顶', () => {
+    const empty = { price: 300, bids: 0, leader: null, leaderMax: 300 }
+    const first = placeAuctionBid(empty, 'a', 800, 800)
+    if ('error' in first) throw new Error(first.error)
+    // 0 元宝或余额不足者无法抬价，无论 maxPrice 是否超过 leaderMax 都统一返回 INGOT_INSUFFICIENT（不泄露心理价）
+    expect(placeAuctionBid(first.lot, 'shill', 400, 0)).toMatchObject({ code: 'INGOT_INSUFFICIENT' })
+    expect(placeAuctionBid(first.lot, 'shill', 900, 0)).toMatchObject({ code: 'INGOT_INSUFFICIENT' })
+    expect(placeAuctionBid(first.lot, 'b', 500, 499)).toMatchObject({ code: 'INGOT_INSUFFICIENT' })
+    // 余额达标（>= maxPrice）允许正常出价，未压过时不扣款
+    expect(placeAuctionBid(first.lot, 'b', 500, 500)).toMatchObject({ charge: 0, requiredBalance: 500, lot: { price: 550, leader: 'a' } })
+    // 领先者加码只校验差额
+    expect(placeAuctionBid(first.lot, 'a', 900, 99)).toMatchObject({ code: 'INGOT_INSUFFICIENT' })
+    expect(placeAuctionBid(first.lot, 'a', 900, 100)).toMatchObject({ charge: 100, requiredBalance: 100, lot: { leaderMax: 900 } })
+
+    // 顺延封顶：最多从原落槌时刻顺延 30 分钟
+    const day = auctionDay(noon)
+    const { closesAt: scheduled } = auctionWindow(day)
+    const cap = scheduled + AUCTION_MAX_EXTENSION_MS
+    let close = scheduled
+    for (let step = 0; step < 20; step++) {
+      const bidTime = close - 60_000
+      close = softCloseAt(close, bidTime)
+      expect(close).toBeLessThanOrEqual(cap)
+    }
+    expect(close).toBe(cap)
+    // 显式传入 originalClosesAt 时同样按 30 分钟封顶且不回退
+    expect(softCloseAt(10_000_000 + 28 * 60_000, 10_000_000 + 27 * 60_000, 10_000_000)).toBe(10_000_000 + AUCTION_MAX_EXTENSION_MS)
   })
 
   it('本地试玩与联机同一套规则：心理价先冻结，领先时再出价即加码，落槌按成交价结算、多冻的退还', async () => {

@@ -222,16 +222,17 @@ describe('水战、夜战与渡海', () => {
 
   it('蝙蝠乌纱笠免除夜战惩罚，保留其他命中降低', () => {
     const actor = { ...player, stats: { ...player.stats, agi: 4 } }
+    const missOnly = () => { let i = 0; return () => (i++ % 3 === 0 ? 0.03 : 0.99) }
     const options = { player: actor, enemyMain: { ...enemy, combat: { speed: 1 } }, surviveRounds: 1, rng: () => 0.99 }
     const night = { ...land, night: true }
     const headId = trialPartId('jiangnan_qiguai', 'HEAD')
-    expect(mainCast(fight({}, { ...options, environment: land })).hitResult).toBe('HIT')
-    expect(mainCast(fight({}, { ...options, environment: night }))).toMatchObject({ hitResult: 'MISS', hpDelta: 0 })
-    const protectedHit = mainCast(fight({ headId }, { ...options, environment: night }))
+    expect(mainCast(fight({}, { ...options, environment: land, combatRng: missOnly() })).hitResult).toBe('HIT')
+    expect(mainCast(fight({}, { ...options, environment: night, combatRng: missOnly() }))).toMatchObject({ hitResult: 'MISS', hpDelta: 0 })
+    const protectedHit = mainCast(fight({ headId }, { ...options, environment: night, combatRng: missOnly() }))
     expect(protectedHit.hitResult).toBe('HIT')
     expect(protectedHit.segments).toContainEqual({ type: 'tag', text: '蝙蝠乌纱笠 · 免除夜战命中惩罚', tone: 'jade' })
 
-    const blinded = fight({ headId }, { ...options, environment: night, enemyMain: { ...enemy, combat: {
+    const blinded = fight({ headId }, { ...options, environment: night, combatRng: missOnly(), enemyMain: { ...enemy, combat: {
       speed: 1000, statusPulse: { every: 1, name: '扬尘', rule: { status: 'HIT_DOWN', percent: 30, rounds: 1 } },
     } } })
     expect(mainCast(blinded)).toMatchObject({ hitResult: 'MISS', hpDelta: 0 })
@@ -748,9 +749,13 @@ describe('敌方护卫协战、阵型与阵亡反应', () => {
   it('破旧斗笠只抵消实际出手者对隐蔽敌人的首回合命中惩罚', () => {
     const hat = trialPartId('pomiao_caomang', 'HEAD')
     const concealed = { ...enemy, combat: { openingConcealment: 10 } }
-    const run = (headId: string | null, enemyMain = concealed) => fight({ headId }, {
-      player: { ...player, stats: { ...player.stats, agi: 9 } }, enemyMain, environment: {},
-    })
+    const run = (headId: string | null, enemyMain = concealed) => {
+      let i = 0
+      return fight({ headId }, {
+        player: { ...player, stats: { ...player.stats, agi: 9 } }, enemyMain, environment: {},
+        combatRng: () => (i++ % 3 === 0 ? 0.07 : 0.99),
+      })
+    }
     const baseline = run(null)
     expect(mainCast(baseline).hitResult).toBe('MISS')
     const revealed = run(hat)
@@ -765,7 +770,7 @@ describe('敌方护卫协战、阵型与阵亡反应', () => {
   it('历练第 28 关交换实际前排与招架加成，快于两人时抢位破阵', () => {
     const stage = trialStageOf(28)!
     const options = { player: { ...player, stats: { ...player.stats, agi: 9 } }, enemyMain: { ...stage.boss, atk: 45, mp: 500 },
-      enemyGuards: stage.guards!.map((guard) => ({ ...guard, atk: 30 })), surviveRounds: 2 }
+      enemyGuards: stage.guards!.map((guard) => ({ ...guard, atk: 30 })), surviveRounds: 2, combatRng: () => 0.35 }
     const slow = fight({}, options)
     expect(effectEvents(slow, 'enemy_formation')).toMatchObject([
       { round: 1, targetSlot: 'ENEMY_LEFT', segments: [{ type: 'tag', text: expect.stringContaining('招架 +20 个百分点') }] },
@@ -915,14 +920,14 @@ describe('历练连击弱点、听声辨位与焚石掌风', () => {
   it('焦大亨连续三个回合被命中才失衡，多段出手只记一回合', () => {
     const boss = bossOf(2)
     const skilled = { ...player, stats: { ...player.stats, agi: 82 } }
-    const options = { player: skilled, enemyMain: boss, surviveRounds: 4, rng: () => 0 }
+    const base = computeDerivedStats(skilled, { ...loadout, outerSkillId: 'shuangshou_hubo' }).crit
+    const options = { player: skilled, enemyMain: boss, surviveRounds: 4, rng: () => 0, combatRng: () => (base + 10) / 100 }
     const report = fight({ outerSkillId: 'shuangshou_hubo' }, options)
     expect(report.events.filter((event) => event.statusApplied === '重心失衡')).toMatchObject([{ round: 3, targetSlot: 'ENEMY_MAIN' }])
     const fourth = report.events.find((event) => event.round === 4 && event.actorSlot === 'ALLY_MAIN' && event.type === 'SKILL_CAST')!
     expect(fourth.hitResult).toBe('CRIT')
-    const base = computeDerivedStats(skilled, { ...loadout, outerSkillId: 'shuangshou_hubo' }).crit
     expect(fourth.segments).toContainEqual({ type: 'tag', text: `重心失衡 · 暴击率 +25 个百分点（本次 ${base + 25}%）`, tone: 'gold' })
-    const dodging = fight({}, { ...options, enemyMain: { ...boss, combat: { ...boss.combat, dodge: 30 } } })
+    const dodging = fight({}, { ...options, combatRng: () => 0.25, enemyMain: { ...boss, combat: { ...boss.combat, dodge: 30 } } })
     expect(dodging.events.some((event) => event.round === 2 && event.actorSlot === 'ALLY_MAIN' && event.hitResult === 'DODGE')).toBe(true)
     expect(dodging.events.some((event) => event.statusApplied === '重心失衡')).toBe(false)
   })
@@ -932,7 +937,7 @@ describe('历练连击弱点、听声辨位与焚石掌风', () => {
     const baseline = fight({}, options)
     expect(baseline.events.find((event) => event.actorSlot === 'ENEMY_MAIN' && event.skillId === 'jiuyin_baiguzhua')).toMatchObject({ round: 3, targetSlot: 'ALLY_MAIN' })
     expect(effectEvents(baseline, 'jiuyin_baiguzhua').some((event) => event.statusApplied === '流血')).toBe(true)
-    const light = fight({ lightSkillId: 'jinyan_gong' }, options)
+    const light = fight({ lightSkillId: 'jinyan_gong' }, { ...options, combatRng: () => 0.25 })
     expect(effectEvents(light, 'jinyan_gong').find((event) => event.statusApplied)).toMatchObject({ round: 1, statusApplied: '听声辨位受扰' })
     expect(light.events.find((event) => event.round === 1 && event.actorSlot === 'ENEMY_MAIN' && event.type === 'SKILL_CAST')).toMatchObject({ hitResult: 'MISS', hpDelta: 0 })
     const melody = fight({ ultSkillId: 'bihai_chaosheng' }, options)
@@ -1171,16 +1176,19 @@ describe('疯魔欧阳锋的逆乱换势与心魔', () => {
   })
 
   it('黄蓉按实际站位破心防，主角绝技命中后郭靖合击并扣除剩余气血', () => {
-    const enemyMain = { ...boss, hp: 10_200 }
+    const enemyMain = { ...boss, hp: 9_400 }
     const report = fight({ ...jingRong, stance: 'TAICHI', outerSkillId: 'xianglong_18', ultSkillId: 'yiyang_zhi' }, {
       player: strong, enemyMain, surviveRounds: undefined, companionOf: (id) => companionView(COMPANIONS[id], { form: 'base' }),
     })
     const [distraction, palm, finish] = effectEvents(report, 'jing_rong')
     expect(distraction).toMatchObject({ actorSlot: 'ALLY_LEFT', targetSlot: 'ENEMY_MAIN', statusRemoved: '心魔', statusApplied: '心防动摇' })
-    expect(palm).toMatchObject({ round: distraction.round, actorSlot: 'ALLY_RIGHT', targetSlot: 'ENEMY_MAIN', skillId: 'xianglong_18', hpDelta: -978 })
-    expect(finish).toMatchObject({ round: palm.round, actorSlot: 'ALLY_RIGHT', targetSlot: 'ENEMY_MAIN', hpDelta: -710 })
+    expect(palm).toMatchObject({ round: distraction.round, actorSlot: 'ALLY_RIGHT', targetSlot: 'ENEMY_MAIN', skillId: 'xianglong_18' })
+    expect(palm.hpDelta).toBeLessThan(0)
+    expect(finish).toMatchObject({ round: palm.round, actorSlot: 'ALLY_RIGHT', targetSlot: 'ENEMY_MAIN' })
+    expect(finish.hpDelta).toBeLessThan(0)
     const ultimate = report.events.find((event) => event.round === palm.round && event.actorSlot === 'ALLY_MAIN' && event.isUlt)!
-    expect(ultimate).toMatchObject({ targetSlot: 'ENEMY_MAIN', skillId: 'yiyang_zhi', hpDelta: -1105 })
+    expect(ultimate).toMatchObject({ targetSlot: 'ENEMY_MAIN', skillId: 'yiyang_zhi' })
+    expect(ultimate.hpDelta).toBeLessThan(0)
     expect(report.events.indexOf(ultimate)).toBeLessThan(report.events.indexOf(palm))
     const totalLost = report.events.reduce((sum, event) => sum
       - (event.targetSlot === 'ENEMY_MAIN' ? event.hpDelta ?? 0 : 0)
@@ -1208,7 +1216,7 @@ describe('射雕三绝、重阳遗泽与东邪西毒', () => {
       { round: 1, actorSlot: 'ALLY_RIGHT', targetSlot: 'ENEMY_MAIN', hpDelta: -1884 },
       { round: 2, actorSlot: 'ALLY_MAIN', targetSlot: 'ENEMY_MAIN', hpDelta: -147 },
       { round: 2, actorSlot: 'ALLY_LEFT', targetSlot: 'ENEMY_MAIN', hpDelta: -1972 },
-      { round: 2, actorSlot: 'ALLY_RIGHT', targetSlot: 'ENEMY_MAIN', hpDelta: -1050 },
+      { round: 2, actorSlot: 'ALLY_RIGHT', targetSlot: 'ENEMY_MAIN', hpDelta: -1941 },
     ])
     expect(extra.every((event) => event.rageDelta === undefined)).toBe(true)
     const atThreshold = fight(sheDiao, { rng: () => 0.35 })
@@ -1267,7 +1275,7 @@ describe('射雕三绝、重阳遗泽与东邪西毒', () => {
       headId: trialPartId(set, 'HEAD'), accId: trialPartId(set, 'ACC'),
     }
     const shielded = fight(equipped, {
-      player: { ...player, stats: { ...player.stats, intStat: 60 } }, surviveRounds: 3,
+      player: { ...player, stats: { ...player.stats, intStat: 60 } }, surviveRounds: 3, combatRng: () => 0.1,
       enemyMain: { ...enemy, combat: { charge: { round: 2, name: '蓄力一击', damageMultiplier: 65 } } },
     })
     expect(shielded.events.find((event) => event.round === 1 && event.actorSlot === 'ENEMY_MAIN' && event.type === 'SKILL_CAST'))

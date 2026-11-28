@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { GACHA_BASE_RATES, GACHA_HARD_PITY, gachaEffectiveRedRate, REUNION_AFTER, rollGacha } from '@/config/gachaData'
+import { applyGachaDraw, GACHA_DUP_SKILL_FRAGMENTS, GACHA_DUP_SILVER } from '../../shared/gacha.ts'
+import { getSkillMasteryCap, MAX_SKILL_MASTERY } from '../../shared/skillMastery.ts'
 import { newStore } from './helpers'
 
 /** 可复现的线性同余随机数 */
@@ -110,6 +112,54 @@ describe('客栈结缘：结算', () => {
     expect(s.player.goldIngot).toBe(gold)
     s.closeGachaReveal()
     expect(s.gacha.history).toHaveLength(s.gacha.pulls)
+  })
+
+  it('重复武学受经脉重数上限约束：未达上限正常升重，触顶改为发放对应武学残页，满 10 重折算纹银', () => {
+    const s = newStore('NEW')
+    s.player.level = 10 // 红/橙品上限 2 重，紫品上限 3 重
+    s.learnedSkills.kanglong_youhui = 1
+    const changes = () => ({ companions: new Set<string>(), skills: new Set<string>(), newSkills: [] as string[], newItems: [] as string[] })
+    const target = {
+      player: s.player,
+      companionAffinity: s.companionAffinity,
+      learnedSkills: s.learnedSkills,
+      ownedItemIds: s.ownedItemIds,
+      affinityCap: 300,
+    }
+    expect(getSkillMasteryCap('red', 10)).toBe(2)
+
+    // 1 重 -> 2 重：未触顶，正常升重
+    const c1 = changes()
+    const up = applyGachaDraw(target, { pullNo: 1, tier: 'red', kind: 'SKILL', refId: 'kanglong_youhui' }, c1)
+    expect(s.learnedSkills.kanglong_youhui).toBe(2)
+    expect(c1.skills.has('kanglong_youhui')).toBe(true)
+    expect(up.detail).toContain('第 2 重')
+
+    // 2 重 -> 触及 Lv.10 经脉封印（2 重）：禁止越界到 3 重，改发残页
+    const c2 = changes()
+    const capped = applyGachaDraw(target, { pullNo: 2, tier: 'red', kind: 'SKILL', refId: 'kanglong_youhui' }, c2)
+    expect(s.learnedSkills.kanglong_youhui).toBe(2)
+    expect(c2.skills.has('kanglong_youhui')).toBe(false)
+    expect(s.player.skillFragments?.kanglong_youhui).toBe(GACHA_DUP_SKILL_FRAGMENTS.red)
+    expect(capped.detail).toContain('第 2 重')
+    expect(capped.detail).toContain(`残页 ×${GACHA_DUP_SKILL_FRAGMENTS.red}`)
+
+    // Lv.30（红品上限 3 重）：3 重再抽同样发残页，绝不突破至 4 重
+    s.player.level = 30
+    s.learnedSkills.kanglong_youhui = 3
+    const c3 = changes()
+    applyGachaDraw(target, { pullNo: 3, tier: 'red', kind: 'SKILL', refId: 'kanglong_youhui' }, c3)
+    expect(s.learnedSkills.kanglong_youhui).toBe(3)
+    expect(s.player.skillFragments?.kanglong_youhui).toBe(GACHA_DUP_SKILL_FRAGMENTS.red * 2)
+
+    // 满 10 重圆满（Lv.65）：折算纹银
+    s.player.level = 65
+    s.learnedSkills.kanglong_youhui = MAX_SKILL_MASTERY
+    const silverBefore = s.player.silver
+    const maxed = applyGachaDraw(target, { pullNo: 4, tier: 'red', kind: 'SKILL', refId: 'kanglong_youhui' }, changes())
+    expect(s.learnedSkills.kanglong_youhui).toBe(MAX_SKILL_MASTERY)
+    expect(s.player.silver - silverBefore).toBe(GACHA_DUP_SILVER.red)
+    expect(maxed.detail).toContain('已臻圆满')
   })
 })
 

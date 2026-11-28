@@ -28,6 +28,37 @@ export function calcNextLevelQi(level: number): number {
   return Math.round(500 * Math.pow(level, 1.55) * Math.pow(1.08, Math.floor(level / 5)))
 }
 
+/** FNV-1a 32-bit 哈希：将战斗上下文稳定映射为确定性种子 */
+function hashBattleSeed(...parts: readonly (string | number | undefined | null)[]): number {
+  let h = 2166136261 >>> 0
+  for (const part of parts) {
+    const text = String(part ?? '')
+    for (let i = 0; i < text.length; i++) {
+      h ^= text.charCodeAt(i)
+      h = Math.imul(h, 16777619) >>> 0
+    }
+    h ^= 0xff
+    h = Math.imul(h, 16777619) >>> 0
+  }
+  return h >>> 0
+}
+
+/** Mulberry32 确定性伪随机数生成器，用于可复现的独立战斗掷骰 */
+function createSeededRng(seed: number): () => number {
+  let state = (seed >>> 0) || 0x9e3779b9
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0
+    let t = Math.imul(state ^ (state >>> 15), 1 | state)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+/** 从随机源独立抽取 0~99 的整数掷骰值 */
+function rollPercent(rng: () => number): number {
+  return Math.min(99, Math.max(0, Math.floor(rng() * 100)))
+}
+
 export function evaluateStanceAdvantage(ally: StanceType, enemy: StanceType): {
   advantage: 'ALLY' | 'ENEMY' | 'NONE'
   description: string
@@ -853,7 +884,7 @@ function performStrike(
   strike: {
     round: number; targetHp: number; attackerHp: number; attackerLevel: number; attackerAtk: number; attackerDef: number;
     power: number; stance: StanceType; form?: AttackForm; stanceMultiplier: number; pressure: number; showPressure?: true;
-    skill?: SkillConfig; critPercent: number; critRoll: number; isUlt: boolean; rageDelta?: number; mpDelta?: number; enraged: boolean;
+    skill?: SkillConfig; critPercent: number; dodgeRoll?: number; parryRoll?: number; critRoll?: number; rollRng?: () => number; isUlt: boolean; rageDelta?: number; mpDelta?: number; enraged: boolean;
     extra?: ExtraAttackSource; areaHit?: boolean; weaponId?: string | null; dodgeState: DodgeEffectState; actor: StatusTarget & { hp?: number }; rng: () => number;
     trueStrike?: TrueStrike; guardedPosition?: boolean; counterSource?: ActiveEffect; hasLightSkill?: boolean;
     companion?: { sourceId: string; tag: string; moveName: string };
@@ -980,8 +1011,10 @@ function performStrike(
   if (!trueAttack && dodgePenetration && ignoredDodge > 0) accuracyTag.push({
     type: 'tag', text: `${dodgePenetration.sourceName} · 忽略 ${Number(ignoredDodge.toFixed(2))} 个百分点轻功闪避`, tone: 'gold',
   })
+  const rollSource = strike.rollRng ?? strike.rng
+  const dodgeRoll = !trueAttack ? (strike.dodgeRoll ?? rollPercent(rollSource)) : 100
   const rolledAvoidance = !trueAttack && strikeAvoidance(
-    (strike.critRoll + 61) % 100, Math.max(0, targetDodge - Math.max(0, accuracy - hitPenalty)), Math.max(0, hitPenalty - accuracy),
+    dodgeRoll, Math.max(0, targetDodge - Math.max(0, accuracy - hitPenalty)), Math.max(0, hitPenalty - accuracy),
   )
   const absolute = guard && !enraged && !trueAttack && !rolledAvoidance && !escape
     ? rollAbsoluteDefense(protection, 'ABSOLUTE_DODGE', strike.rng) : undefined
@@ -1009,7 +1042,7 @@ function performStrike(
       const attack = counter.hiddenWeapon ? hiddenWeaponDamage(attackerAtk, effects) : attackerAtk
       const amount = Math.round(attack * counter.attackPercent / 100)
       const targetBonuses = effects.filter((effect) => effect.kind === 'TARGET_STANCE_DAMAGE' || effect.kind === 'POISON_BLEED_DAMAGE' || effect.kind === 'TARGET_TRAIT_DAMAGE')
-      const absorb = (strike.critRoll + 47) % 100 < (target.combat?.parry ?? 0) ? BASE_PARRY_ABSORB : 0
+      const absorb = rollPercent(rollSource) < (target.combat?.parry ?? 0) ? BASE_PARRY_ABSORB : 0
       const hit = resolveAttackDamage(amount, target, targetHp, attackerLevel, undefined, targetBonuses, undefined, absorb, round)
       remaining = applyBonusDamage(counter, hit, target, { actorSlot: unit.slot, targetHp, round, label: counter.moveName, category: 'phys' }, events)
     }
@@ -1075,12 +1108,14 @@ function performStrike(
   const targetParry = Math.min(100, (guard?.parry ?? target.combat?.parry ?? 0) + (target.formationParry ?? 0))
   const canParry = !trueAttack && !trueStrike && !extra?.noParry
   const ranged = form === 'BOW' || form === 'SOUND' || form === 'PROJECTILE'
+  const parryRoll = strike.parryRoll ?? rollPercent(rollSource)
   const playerParry = guard && canParry && !parryBypass
-    ? parryIncoming(guard, target.formationParry ?? 0, (strike.critRoll + 47) % 100, { form, outer, ranged }, protection, strike.rng, opponentDefense) : undefined
-  const wouldParry = canParry && (strike.critRoll + 47) % 100 < targetParry
+    ? parryIncoming(guard, target.formationParry ?? 0, parryRoll, { form, outer, ranged }, protection, strike.rng, opponentDefense) : undefined
+  const wouldParry = canParry && parryRoll < targetParry
   const parried = playerParry?.parried ?? (wouldParry && !parryBypass)
   const parryAbsorb = playerParry?.absorb ?? (parried ? BASE_PARRY_ABSORB : 0)
-  const critical = !trueAttack && !playerParry?.caught && (!!guaranteedCrit || strike.critRoll < critPercent)
+  const critRoll = strike.critRoll ?? rollPercent(rollSource)
+  const critical = !trueAttack && !playerParry?.caught && (!!guaranteedCrit || critRoll < critPercent)
   const guardedCrit = critical && (target.shield > 0 || target.stance === 'TAICHI')
     ? effects.find((effect) => effect.kind === 'GUARDED_TARGET_CRIT_DAMAGE')
     : undefined
@@ -1414,9 +1449,9 @@ function counterBeforeDeath(
     schoolMember?: MartialSchoolMember;
   },
   opponents: { enemy: EnemyBattleState; hp: number }[], attacker: EnemyBattleState | undefined,
-  round: number, rng: () => number, events: BattleEventDTO[],
+  round: number, rng: () => number, events: BattleEventDTO[], rollRng: () => number = rng,
 ) {
-  const { fighter, hp, level, agi, stance, effects } = owner
+  const { fighter, hp, level, stance, effects } = owner
   const effect = effects.find((entry) => entry.kind === 'LETHAL_COUNTER')
   if (!effect || fighter.lethalCounterUsed) return
   const living = opponents.filter((opponent) => opponent.hp > 0)
@@ -1434,7 +1469,7 @@ function counterBeforeDeath(
       power: skillPowerAtMastery(skill, skillMasteryFrom(skill, owner.learnedSkills)), stance,
       stanceMultiplier: relation === 'WIN' ? 1.25 : relation === 'LOSE' ? 0.88 : 1,
       pressure: innerPressure(fighter.unit.maxMp, enemyInnerMp(opponent.enemy)), skill,
-      critPercent: 0, critRoll: (round * 37 + agi) % 100, isUlt: true, enraged: false,
+      critPercent: 0, rollRng, isUlt: true, enraged: false,
       areaHit: opponent !== first, actor: fighter, dodgeState: owner.dodgeState, rng, counterSource: effect, schoolMember: owner.schoolMember,
     }, effectsDuringAction(effects, fighter, round), events)
     damage += opponent.hp - hit.targetHp
@@ -1477,6 +1512,8 @@ export function simulateServerBattle(params: {
   bonus?: CollectionBonus
   companionOf?: (id: string) => CompanionView | undefined
   rng?: () => number
+  combatRng?: () => number
+  seed?: number | string
   environment?: BattleEnvironment
   escortAllies?: readonly BattleEscortAlly[]
   objective?: BattleObjective
@@ -1500,6 +1537,16 @@ export function simulateServerBattle(params: {
     parryPoints: objective.parryPoints, hitRageMultiplier: 1,
   } : undefined
   const rng = params.rng ?? Math.random
+  const battleSeed = params.seed !== undefined
+    ? hashBattleSeed(params.seed)
+    : hashBattleSeed(
+      sceneTitle, mode, player.id, player.level, player.realmTier,
+      player.stats.str, player.stats.con, player.stats.agi, player.stats.intStat, player.stats.luck,
+      loadout.stance, loadout.innerSkillId, loadout.outerSkillId, loadout.lightSkillId, loadout.ultSkillId,
+      loadout.weaponId, loadout.armorId, loadout.leftCompanionId, loadout.rightCompanionId,
+      enemyMain.name, enemyMain.hp, enemyMain.atk, enemyMain.stance, enemyGuards?.length ?? 0,
+    )
+  const rollRng = params.combatRng ?? createSeededRng(battleSeed)
   const { main: resolvedLoadout, left, right, companionEffects, teamStats, harmony, friction } =
     resolvePartyEquipment(player, loadout, params.companionOf ?? defaultCompanionOf, !coopPlayers && !meridians, learnedSkills)
   const playerWeapon = resolvedLoadout.items.find((item) => item.slot === 'WEAPON')
@@ -1951,7 +1998,6 @@ export function simulateServerBattle(params: {
     target: EnemyBattleState, castSkill: SkillConfig, isUlt: boolean, round: number, extra?: ExtraAttackSource, areaHit = false, trueStrike?: TrueStrike,
   ) {
     const targetSlot = target.unit.slot
-    const critRoll = (round * 37 + player.stats.agi + (extra?.periodic || extra?.status ? 17 : 0)) % 100
     const mastery = skillMasteryFrom(castSkill, learnedSkills)
     const resolvedSkill = resolveSkillForMastery(castSkill, mastery)
     const power = skillPowerAtMastery(resolvedSkill, mastery)
@@ -1969,7 +2015,7 @@ export function simulateServerBattle(params: {
       attackerAtk: disarmed ? Math.round(pDerived.atk * 0.7) : pDerived.atk, attackerDef: allyDefense(mainShield, round),
       power, stance: loadout.stance, stanceMultiplier,
       pressure: innerPressure(pDerived.maxMp, resolvedSkill.area || target.combat?.innerEndurance ? enemyInnerMp(target) : enemyMain.mp),
-      showPressure: true, skill: resolvedSkill, critPercent: pDerived.crit, critRoll, isUlt,
+      showPressure: true, skill: resolvedSkill, critPercent: pDerived.crit, rollRng, isUlt,
       rageDelta,
       mpDelta, enraged: isEnraged, extra, areaHit, weaponId: disarmed ? null : playerWeapon?.id, dodgeState,
       actor: mainShield, rng, trueStrike, guardedPosition, hasLightSkill: equippedLight?.slot === 'LIGHT', schoolMember: player,
@@ -2074,7 +2120,7 @@ export function simulateServerBattle(params: {
       stance: attack.stance, form: action.ultimate || disarmed ? undefined : attack.form,
       stanceMultiplier, pressure: equipped ? innerPressure(unit.maxMp, enemyInnerMp(target)) : 1, skill,
       critPercent: stats.crit + (action.ultimate ? 0 : skill?.critBonus ?? 0),
-      critRoll: (round * 37 + (unit.slot === 'ALLY_LEFT' ? 11 : 23) + action.sequence * 13) % 100,
+      rollRng,
       isUlt: !!action.ultimate, enraged: isEnraged, actor: fighter, dodgeState: actor.dodgeState, rng, weaponId: disarmed ? null : equipment.weapon?.id,
       rageDelta: action.rageDelta, mpDelta: action.mpDelta, areaHit: action.areaHit, extra: action.extra, trueStrike: action.trueStrike,
       companion: {
@@ -2426,7 +2472,7 @@ export function simulateServerBattle(params: {
       skill: member ? member.equipment.ultimate : ultSkill, atk: member?.stats.atk ?? pDerived.atk, def: allyDefense(fighter, round),
       effects: allyEffects(fighter), learnedSkills: member ? undefined : learnedSkills, dodgeState: member?.dodgeState ?? dodgeState,
       schoolMember: member ? undefined : player,
-    }, opponents, attacker, round, rng, events)
+    }, opponents, attacker, round, rng, events, rollRng)
     if (restored === undefined) return
     for (const { enemy, hp } of opponents) hpState[enemy.unit.slot] = hp
     return restored
@@ -2652,7 +2698,7 @@ export function simulateServerBattle(params: {
       const outer = !isWipeoutRound && chargeMultiplier === 1 && contact.outer
       const shieldMultiplier = enemySkill?.battleEffects?.find((effect) => effect.kind === 'SHIELD_REND')?.multiplier
       const ordinaryCreature = !isWipeoutRound && !enemySkill && chargeMultiplier === 1 ? attacker.combat?.creature : undefined
-      const critical = !isWipeoutRound && (round * 41) % 100 < (attacker.combat?.crit ?? 0) - statusPercent(attacker, 'CRIT_DOWN', round)
+      const critical = !isWipeoutRound && rollPercent(rollRng) < (attacker.combat?.crit ?? 0) - statusPercent(attacker, 'CRIT_DOWN', round)
       const hitPower = chargeMultiplier * (enemySkill?.powerRatio ?? 1) * (critical ? 1.55 : 1)
       const isEscortTarget = sideTarget?.unit.slot.startsWith('ALLY_ESCORT_')
       const livingFighters = !guardFormation && escorts.length ? living.filter(({ unit }) => !unit.slot.startsWith('ALLY_ESCORT_')) : living
@@ -2669,7 +2715,7 @@ export function simulateServerBattle(params: {
       const member = sideTarget && companionFor(sideTarget)
       const equipped = !!member?.equipment.items.length
       const baseDodge = sideTarget ? member?.stats.dodge ?? 0 : pDerived.dodge
-      const rollDodge = (round * 29 + (sideTarget ? member?.stats.equipmentAgi ?? 0 : player.stats.agi)) % 100
+      const rollDodge = rollPercent(rollRng)
       const penalty = isWipeoutRound ? 0 : Math.min(100, enemyHitPenalty(attacker, round) + (counter?.hitPenalty ?? 0) +
         (sideTarget ? 0 : lightCounterPenalty(attacker, enemySkill, equippedLight)))
       const escape = isEnraged || enduringHits ? undefined : escapeFromAttack(target, round)
@@ -2732,7 +2778,7 @@ export function simulateServerBattle(params: {
         if (sideTarget) {
           const targetSlot = sideTarget.unit.slot
           const defenseStats = member?.stats ?? { parry: 0, parryAbsorb: BASE_PARRY_ABSORB }
-          const parry = parryIncoming(defenseStats, formation?.parryPoints ?? 0, (round * 53) % 100, contact,
+          const parry = parryIncoming(defenseStats, formation?.parryPoints ?? 0, rollPercent(rollRng), contact,
             equipped ? dodgeEffects : [], rng, opponentDefense)
           if (member && parry.parried) member.mp = spendParryMp(sideTarget, member.mp, parry, rawEnemyDmg, dodgeEffects, round, events)
           const split = splitFormationDamage(formation, sideTarget, livingFighters, rawEnemyDmg, parry.absorb)
@@ -2771,7 +2817,7 @@ export function simulateServerBattle(params: {
           .some((effect) => effect.kind === 'LEADER_COVER' && effect.trigger === 'GUARD')
         const incoming = guarding && !personalGuard ? Math.round(rawEnemyDmg * 0.48) : rawEnemyDmg
         const incomingEffects = isWipeoutRound ? [] : active
-        const parry = parryIncoming(pDerived, formation?.parryPoints ?? 0, isWipeoutRound ? 100 : (round * 53 + player.stats.intStat) % 100,
+        const parry = parryIncoming(pDerived, formation?.parryPoints ?? 0, isWipeoutRound ? 100 : rollPercent(rollRng),
           contact, incomingEffects, rng, opponentDefense)
         const { parried } = parry
         if (parried) mp = spendParryMp(mainShield, mp, parry, incoming, incomingEffects, round, events)
@@ -3560,7 +3606,7 @@ export function simulatePlayerDuel(params: {
       attackerDef: battleDefense(actor, actor.stats.def, round, { hp: actor.hp, effects }), power: attack.power,
       stance, stanceMultiplier, pressure: attack.pressure ?? innerPressure(actor.mp, target.mp), showPressure: true, skill,
       critPercent: actor.stats.crit + (!actor.unit.isPlayer && !isUlt ? skill.critBonus ?? 0 : 0),
-      critRoll: Math.floor(rng() * 100), isUlt: !!isUlt, rageDelta: attack.rageDelta, mpDelta: attack.mpDelta,
+      isUlt: !!isUlt, rageDelta: attack.rageDelta, mpDelta: attack.mpDelta,
       enraged: round >= enrageStart, extra, areaHit, weaponId: hasStatus(actor, 'DISARM', round) ? null : actor.weapon?.id,
       dodgeState: actor.dodgeState, actor, rng, trueStrike: attack.trueStrike, hasLightSkill: !!actor.light, form: attack.form,
       schoolMember: actor.schoolMember,
@@ -3945,9 +3991,13 @@ export function simulatePlayerDuel(params: {
 }
 
 export function simulateCoopRaid(
-  raidId: RaidId, battleId: string, lineup: readonly [FighterSnapshot, FighterSnapshot, FighterSnapshot], rng = Math.random,
-  environment = battleEnvironmentAt(COOP_RAIDS[raidId].mapId),
+  raidId: RaidId, battleId: string, lineup: readonly [FighterSnapshot, FighterSnapshot, FighterSnapshot], rngParam?: () => number,
+  environment = battleEnvironmentAt(COOP_RAIDS[raidId].mapId), combatRng?: () => number,
 ): BattleReportDTO {
+  const rng = rngParam ?? Math.random
+  const rollRng = combatRng ?? createSeededRng(hashBattleSeed(
+    raidId, battleId, ...lineup.map((f) => `${f.player.id}:${f.player.level}:${f.loadout.stance}:${f.loadout.outerSkillId ?? ''}`),
+  ))
   const raid = COOP_RAIDS[raidId]
   const survival = raid.survival
   const allySlots = ['ALLY_MAIN', 'ALLY_LEFT', 'ALLY_RIGHT'] as const
@@ -4055,7 +4105,7 @@ export function simulateCoopRaid(
       skill: SKILLS[fighter.loadout.ultSkillId ?? ''], atk: fighter.stats.atk,
       def: battleDefense(fighter, fighter.stats.def, round), effects: fighter.effects, learnedSkills: fighter.learnedSkills, dodgeState: fighter.dodgeState,
       schoolMember: fighter.player,
-    }, opponents, attacker, round, rng, events)
+    }, opponents, attacker, round, rng, events, rollRng)
     if (restored === undefined) return
     for (const { enemy, hp } of opponents) enemy.hp = hp
     return restored
@@ -4180,7 +4230,6 @@ export function simulateCoopRaid(
       const rageDelta = castUlt ? -ultRageCost(castUlt, active).cost : gainRage(fighter.rage, 35, active)
       const mpDelta = isUlt ? -fighter.ultCost : undefined
       const strike = (recipient: (typeof enemies)[number], extra?: ExtraAttackSource, areaHit = false, castSkill = skill) => {
-        const critRoll = (round * 37 + player.stats.agi + index * 17 + (extra?.periodic || extra?.status ? 17 : 0)) % 100
         const relation = stanceRelation(loadout.stance, recipient.stance)
         const stanceMultiplier = relation === 'WIN' ? 1.25 : relation === 'LOSE' ? 0.88 : 1
         const pressure = innerPressure(stats.maxMp, enemyInnerMp(recipient))
@@ -4189,7 +4238,7 @@ export function simulateCoopRaid(
         const hit = performStrike(unit, recipient, {
           round, targetHp: recipient.hp, attackerHp: fighter.hp, attackerLevel: player.level,
           attackerAtk: disarmed ? Math.round(stats.atk * 0.7) : stats.atk, attackerDef: battleDefense(fighter, stats.def, round, { hp: fighter.hp, effects: active }),
-          power, stance: loadout.stance, stanceMultiplier, pressure, skill: resolvedCast, critPercent: stats.crit, critRoll,
+          power, stance: loadout.stance, stanceMultiplier, pressure, skill: resolvedCast, critPercent: stats.crit, rollRng,
           isUlt: !extra && isUlt, rageDelta: areaHit ? undefined : rageDelta, mpDelta: areaHit ? undefined : mpDelta, enraged: raidEnraged,
           extra, areaHit, weaponId: disarmed ? null : fighter.weapon?.id, dodgeState: fighter.dodgeState, actor: fighter, rng,
           trueStrike: extra ? undefined : trueStrike, guardedPosition, schoolMember: player,
@@ -4280,8 +4329,8 @@ export function simulateCoopRaid(
             : contact.disarmed ? { skillId: BARE_HANDS.id, skillName: '徒手反击', skillTier: BARE_HANDS.tier } : {}
         const shieldMultiplier = enemySkill?.battleEffects?.find((effect) => effect.kind === 'SHIELD_REND')?.multiplier
         const ordinaryCreature = !isWipeoutRound && !enemySkill && chargeMultiplier === 1 ? enemy.combat?.creature : undefined
-        const critical = !isWipeoutRound && (round * 41 + index * 13) % 100 < (enemy.combat?.crit ?? 0) - statusPercent(enemy, 'CRIT_DOWN', round)
-        const roll = (round * 29 + index * 13 + target.player.stats.agi) % 100
+        const critical = !isWipeoutRound && rollPercent(rollRng) < (enemy.combat?.crit ?? 0) - statusPercent(enemy, 'CRIT_DOWN', round)
+        const roll = rollPercent(rollRng)
         const light = target.loadout.lightSkillId ? SKILLS[target.loadout.lightSkillId] : undefined
         const penalty = isWipeoutRound ? 0 : Math.min(100, enemyHitPenalty(enemy, round) + lightCounterPenalty(enemy, enemySkill, light))
         const escape = raidEnraged ? undefined : escapeFromAttack(target, round)
@@ -4333,7 +4382,7 @@ export function simulateCoopRaid(
           damage -= covered
           if (cover && covered > 0) segments.push({ type: 'tag', text: `${cover.sourceName} · 范围减伤 ${covered.toLocaleString()}`, tone: 'jade' })
           const parry = parryIncoming(target.stats, formation?.parryPoints ?? 0,
-            isWipeoutRound ? 100 : (round * 53 + index * 17 + target.player.stats.intStat) % 100, contact, incomingEffects, rng, opponentDefense)
+            isWipeoutRound ? 100 : rollPercent(rollRng), contact, incomingEffects, rng, opponentDefense)
           const { parried } = parry
           if (parried) target.mp = spendParryMp(target, target.mp, parry, damage, incomingEffects, round, events)
           segments.push(...parry.segments)
@@ -4479,8 +4528,8 @@ export function simulateCoopRaid(
 }
 
 export function simulateShaoshiRaid(
-  battleId: string, lineup: readonly [FighterSnapshot, FighterSnapshot, FighterSnapshot], rng = Math.random,
-  environment = battleEnvironmentAt('shaoshi'),
+  battleId: string, lineup: readonly [FighterSnapshot, FighterSnapshot, FighterSnapshot], rng?: () => number,
+  environment = battleEnvironmentAt('shaoshi'), combatRng?: () => number,
 ): BattleReportDTO {
-  return simulateCoopRaid('shaoshi', battleId, lineup, rng, environment)
+  return simulateCoopRaid('shaoshi', battleId, lineup, rng, environment, combatRng)
 }

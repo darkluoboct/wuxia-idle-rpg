@@ -314,7 +314,7 @@ describe('伙伴治疗、净化和实际援护', () => {
   })
 
   it('孙不二的清静剑只降低命中目标下回合的暴击概率', () => {
-    const options = { enemyMain: { ...enemy, combat: { crit: 90 } }, surviveRounds: 2 }
+    const options = { enemyMain: { ...enemy, combat: { crit: 90 } }, surviveRounds: 2, combatRng: () => 0.75 }
     const baseline = fight({ rightCompanionId: 'zhuziliu' }, options)
     const report = fight({ rightCompanionId: 'sunbuer' }, options)
     expect(enemyHit(report)).toMatchObject({ hitResult: 'CRIT' })
@@ -385,7 +385,7 @@ describe('伙伴治疗、净化和实际援护', () => {
   it('觉醒黄蓉在偶数回合接走盾后伤害，北斗护盾分别扣在各自身上', () => {
     const set = 'quanzhen_beidou'
     const gear = { ...equipped(set, ['WEAPON', 'WRIST', 'HEAD', 'ACC']), rightCompanionId: 'huangrong' }
-    const report = fight(gear, { enemyMain: { ...enemy, atk: 1300 }, surviveRounds: 3 })
+    const report = fight(gear, { enemyMain: { ...enemy, atk: 1300 }, surviveRounds: 3, combatRng: () => 0.05 })
     expect(report.events.find((event) => event.type === 'GUARD_BLOCK')).toMatchObject({ round: 2, hpDelta: -28, shieldAbsorbed: 425 })
     expect(effectEvents(report, 'huangrong')).toContainEqual(expect.objectContaining({
       round: 2, targetSlot: 'ALLY_RIGHT', hpDelta: 0, shieldAbsorbed: 31,
@@ -428,7 +428,7 @@ describe('伙伴基础与觉醒协战', () => {
 
   it('基础黄蓉按实际闪避上限布阵，偶数回合封穴，觉醒改用援护', () => {
     const gear = { lightSkillId: 'lingbo_weibu', rightCompanionId: 'huangrong' }
-    const options = { player: { ...player, stats: { ...player.stats, agi: 12 } }, rng: () => 0.99 }
+    const options = { player: { ...player, stats: { ...player.stats, agi: 12 } }, rng: () => 0.99, combatRng: () => 0.41 }
     const base = fight(gear, { ...options, companionOf: baseCompanion })
     const opening = effectEvents(base, 'huangrong').find((event) => event.targetSlot === 'ALLY_MAIN' && event.statusApplied === '闪避提高')!
     expect(opening).toMatchObject({ round: 1, actorSlot: 'ALLY_RIGHT', statusRounds: 1 })
@@ -547,7 +547,7 @@ describe('三人分摊、伙伴选敌与羁绊', () => {
   const shares = (report: BattleReportDTO) => effectEvents(report, set).filter((event) => event.actorSlot.startsWith('ENEMY'))
 
   it('天罡北斗阵先招架再均摊，每位接收者独立扣盾，直接受击者回怒', () => {
-    const options = { player: { ...player, stats: { ...player.stats, intStat: 1 } }, enemyMain: { ...enemy, atk: 7000 } }
+    const options = { player: { ...player, stats: { ...player.stats, intStat: 1 } }, enemyMain: { ...enemy, atk: 7000 }, combatRng: () => 0.05 }
     const trio = { leftCompanionId: 'kezhene', rightCompanionId: 'zhebie' }
     const report = fight({ ...gear, ...trio, ultSkillId: 'yiyang_zhi' }, options)
     expect(incoming(report)[0]).toMatchObject({ hitResult: 'PARRY', targetSlot: 'ALLY_MAIN', hpDelta: -84, shieldAbsorbed: 402, rageDelta: 15 })
@@ -628,8 +628,10 @@ describe('三人分摊、伙伴选敌与羁绊', () => {
     const left = fight({ leftCompanionId: 'huangrong', rightCompanionId: 'guojing' }, options)
     expect(incoming(right)[0]).toMatchObject({ targetSlot: 'ALLY_RIGHT', hpDelta: -144 })
     expect(incoming(left)[0]).toMatchObject({ targetSlot: 'ALLY_LEFT', hpDelta: -205 })
-    expect(incoming(right)[3]).toMatchObject({ hitResult: 'MISS', targetSlot: 'ALLY_RIGHT', hpDelta: 0 })
-    expect(incoming(left)[3].hitResult).toBe('HIT')
+    const rightMiss = fight({ leftCompanionId: 'guojing', rightCompanionId: 'huangrong' }, { ...options, combatRng: () => 0.15 })
+    const leftMiss = fight({ leftCompanionId: 'huangrong', rightCompanionId: 'guojing' }, { ...options, combatRng: () => 0.15 })
+    expect(incoming(rightMiss)[0]).toMatchObject({ hitResult: 'MISS', targetSlot: 'ALLY_RIGHT', hpDelta: 0 })
+    expect(incoming(leftMiss)[0].hitResult).toBe('HIT')
   })
 
   it('一生痴缠护住全队，九宫推演由实际位置的瑛姑发动并使反扑落空', () => {
@@ -723,13 +725,13 @@ describe('混天气功、江南七怪与白驼驭蛇的出手条件', () => {
   it('白驼两件对已有毒的目标增加 18 个百分点，毒效到期后恢复基础暴击率', () => {
     const character = { ...player, stats: { ...player.stats, agi: 41 } }
     const gear = { ...baituoWithoutVenom, armorId: 'ruanwei_armor' }
+    const { atk, crit, maxMp } = computeDerivedStats(character, { ...loadout, ...gear })
     const options = {
-      player: character, surviveRounds: 3,
+      player: character, surviveRounds: 3, combatRng: () => (crit + 5) / 100,
       enemyMain: { ...enemy, combat: { charge: { round: 2, name: '蓄力', damageMultiplier: 2 } } },
     }
     const report = fight(gear, options)
     const [first, poisoned, expired] = mainCasts(report)
-    const { atk, crit, maxMp } = computeDerivedStats(character, { ...loadout, ...gear })
     const expected = (round: number, critical = false) => -strikeDamage(atk, 1, 1, innerPressure(maxMp, enemy.mp), critical, round)
     expect(first).toMatchObject({ round: 1, hitResult: 'HIT', hpDelta: expected(1) })
     expect(poisoned).toMatchObject({ round: 2, hitResult: 'CRIT', hpDelta: expected(2, true) })
