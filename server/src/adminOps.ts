@@ -11,7 +11,7 @@ import { db, serverTime, transaction } from './db.ts'
 import { chatBannedWords, chatMessageOf, MESSAGE_COLUMNS, reloadChatBannedWords } from './chat.ts'
 import { restoreDeletedPlayer } from './deletePlayer.ts'
 import { adjustPlayerAssets } from './game.ts'
-import { GameError, objectBody } from './http.ts'
+import { GameError, objectBody, UUID } from './http.ts'
 import { boostOf, reloadRateBoosts } from './rates.ts'
 import type { registerRooms } from './rooms.ts'
 
@@ -21,13 +21,17 @@ import type { registerRooms } from './rooms.ts'
  */
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
-const UUID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i
 const REPORT_DAYS = 14
 
 interface AdminTools {
   requireAdmin: (request: FastifyRequest, permission: AdminPermission) => Promise<AdminMeDTO>
   audit: (client: PoolClient | typeof db, admin: AdminMeDTO, action: string, target: string | null, detail: Record<string, unknown>, now: number) => Promise<void>
   text: (value: unknown, field: string, max: number, min?: number) => string
+  idempotent: <T>(
+    request: FastifyRequest,
+    admin: AdminMeDTO,
+    run: (client: PoolClient) => Promise<{ result: T; after?: () => void | Promise<void> }>,
+  ) => Promise<T>
 }
 
 const dayLabel = (day: number) => new Date(day * DAY).toISOString().slice(0, 10)
@@ -41,7 +45,7 @@ function integer(value: unknown, field: string, min: number, max: number) {
   return value
 }
 
-export function registerAdminOps(app: FastifyInstance, rooms: ReturnType<typeof registerRooms>, { requireAdmin, audit, text }: AdminTools) {
+export function registerAdminOps(app: FastifyInstance, rooms: ReturnType<typeof registerRooms>, { requireAdmin, audit, text, idempotent }: AdminTools) {
   // ==================== 报表 ====================
   app.get('/api/admin/reports', async (request): Promise<AdminReportDTO> => {
     await requireAdmin(request, 'view')
@@ -121,7 +125,7 @@ export function registerAdminOps(app: FastifyInstance, rooms: ReturnType<typeof 
     const pct = integer(body.pct, '加成', 10, RATE_LIMITS.pct)
     const hours = integer(body.hours, '时长（小时）', 1, RATE_LIMITS.days * 24)
     const title = text(body.title ?? `${RATE_KIND_LABEL[kind]} ×${(100 + pct) / 100}`, '活动名', 30)
-    const id = await transaction(async (client) => {
+    return idempotent(request, admin, async (client) => {
       const now = await serverTime(client)
       // 不能补发过去：开始时刻最早为此刻
       const startsAt = body.startsAt === undefined || body.startsAt === null ? now : Math.max(now, integer(body.startsAt, '开始时刻', 0, Number.MAX_SAFE_INTEGER))
@@ -130,10 +134,8 @@ export function registerAdminOps(app: FastifyInstance, rooms: ReturnType<typeof 
       await client.query(`INSERT INTO rate_boosts (id, kind, pct, title, starts_at, ends_at, created_by, created_at)
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, [id, kind, pct, title, startsAt, startsAt + hours * HOUR, admin.id, now])
       await audit(client, admin, 'createBoost', title, { boostId: id, kind, pct, startsAt, endsAt: startsAt + hours * HOUR }, now)
-      return id
+      return { result: { id }, after: announceBoosts }
     })
-    await announceBoosts()
-    return { id }
   })
 
   /** 结束活动：还没开始的直接取消；进行中的结束在此刻，已累计的加成不收回 */
@@ -219,7 +221,7 @@ export function registerAdminOps(app: FastifyInstance, rooms: ReturnType<typeof 
     const admin = await requireAdmin(request, 'shop')
     const body = objectBody(request.body)
     const fields = goodsFields(body, false)
-    return transaction(async (client) => {
+    return idempotent(request, admin, async (client) => {
       const now = await serverTime(client)
       const window = goodsWindow({ hours: null, ...body }, now, now)
       const id = randomUUID()
@@ -227,7 +229,7 @@ export function registerAdminOps(app: FastifyInstance, rooms: ReturnType<typeof 
       const columns = Object.keys(row)
       await client.query(`INSERT INTO shop_goods (${columns.join(', ')}) VALUES (${columns.map((_, index) => `$${index + 1}`).join(', ')})`, Object.values(row))
       await audit(client, admin, 'createGoods', fields.title as string, { goodsId: id, ...fields, ...window }, now)
-      return { id }
+      return { result: { id } }
     })
   })
 
@@ -265,16 +267,17 @@ export function registerAdminOps(app: FastifyInstance, rooms: ReturnType<typeof 
     const delta = { ingot: amount('ingot', '元宝'), silver: amount('silver', '纹银'), qiExp: amount('qiExp', '真气') }
     if (!delta.ingot && !delta.silver && !delta.qiExp) throw new GameError(400, 'INVALID_INPUT', '至少调整一样')
     const reason = text(body.reason, '调整原因', 100)
-    const { snapshot, after } = await transaction(async (client) => {
+    return idempotent(request, admin, async (client) => {
       const now = await serverTime(client)
       const adjusted = await adjustPlayerAssets(client, request.params.id.toLowerCase(), delta, now)
       const { player } = adjusted.snapshot
       await audit(client, admin, 'adjust', `${player.nickname}（${player.id}）`, { ...delta, after: adjusted.after, reason }, now)
-      return adjusted
+      return {
+        result: { ok: true, after: adjusted.after },
+        // 在线的话推一下，他的页面会补读档案
+        after: () => rooms.publish(adjusted.snapshot),
+      }
     })
-    // 在线的话推一下，他的页面会补读档案
-    rooms.publish(snapshot)
-    return { ok: true, after }
   })
 
   // ==================== 聊天监控与屏蔽词（docs/23） ====================

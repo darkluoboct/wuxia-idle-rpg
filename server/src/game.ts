@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { setImmediate as yieldToLoop, setTimeout as delay } from 'node:timers/promises'
-import type { FastifyInstance, FastifyRequest } from 'fastify'
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import type { PoolClient } from 'pg'
 import { calcNextLevelQi, computeDerivedStats, simulateCoopRaid, simulatePlayerDuel, simulateServerBattle } from '../../shared/battle.ts'
 import { creditBattleEffectLoot, spendBattleMedicines } from '../../shared/battleEffects.ts'
@@ -20,7 +20,7 @@ import { BETRAYAL_BOUNTY, grantJiangnanGraduationGift, SECT_CHIEF_SALUTE_QI, SEC
 import { eligibleWandererEquipment, gaibangBeggingSilver, sectEquipmentRewardIds, WANDERER_EQUIPMENT } from '../../shared/sectEquipment.ts'
 import { accrueSectChores, accrueWandererNotes, drawSectChores, drawWandererNotes, resetSectChores, resetWandererNotes } from '../../shared/sectDaily.ts'
 import { buySectGood } from '../../shared/sectExchange.ts'
-import { MAX_SKILL_MASTERY, QUSAN_CACHE_KEY, searchQusanCache, skillFragmentDiscount, skillPowerAtMastery, skillUpgradeCost } from '../../shared/skillMastery.ts'
+import { getSkillMasteryCap, MAX_SKILL_MASTERY, QUSAN_CACHE_KEY, searchQusanCache, skillFragmentDiscount, skillPowerAtMastery, skillUpgradeCost } from '../../shared/skillMastery.ts'
 import { effectiveMartialStats, hasMartialFreedom } from '../../shared/martialSchools.ts'
 import { addAdventureObjective, adventureById, adventureEncounter, affinityCapFor, onlineStoryChapter, ONLINE_STORY_PROGRESS_VERSION, restoreOnlineStoryProgress, STAT_LABEL, storyFirstClearReward, storyProgressFlags, type AdventureBattle, type Reward, type StatKey } from '../../shared/storyData.ts'
 import { canChooseStorySnake, STORY_SNAKE_ADVENTURE, storyEncounter } from '../../shared/storySnake.ts'
@@ -50,7 +50,7 @@ import type {
 import { requireSession, verifyPassword } from './auth.ts'
 import { archiveAndDeletePlayer, nicknameReserved } from './deletePlayer.ts'
 import { serverTime, transaction } from './db.ts'
-import { GameError, objectBody } from './http.ts'
+import { GameError, objectBody, requestFingerprint, UUID } from './http.ts'
 import { beijingDay } from '../../shared/admin.ts'
 import { freshRateBoosts, rateBoosts } from './rates.ts'
 import type { registerRaidLobby } from './raidLobby.ts'
@@ -59,7 +59,44 @@ import type { registerRooms } from './rooms.ts'
 type Profile = Omit<PlayerDTO, 'id' | 'nickname' | 'lastSettleAt' | 'nextLevelQi' | 'qiPerHour' | 'equipmentAffixes' | 'chapterOneChampion'> & {
   storyProgressVersion?: number
 }
-const UUID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i
+
+const RAID_DAILY_REWARD_CAP = 3
+const ARENA_DAILY_CHALLENGE_CAP = 10
+const ARENA_TARGET_COOLDOWN_MS = 10 * 60_000
+const XIANGYANG_DRILL_COOLDOWN_MS = 30_000
+const AUCTION_MIN_LEVEL = 10
+const AUCTION_MAX_EXTENSION_MS = 30 * 60_000
+const XIANGYANG_GATE_LOCK: Record<XiangyangGateId, number> = { EAST: 834, NORTH: 835, WATER: 836 }
+const XIANGYANG_SETTLEMENT_LOCK = 837
+
+async function dailyActivityCount(client: PoolClient, playerId: string, scope: string, day: number) {
+  const { rows: [row] } = await client.query<{ count: number }>(
+    'SELECT count FROM player_activity_limits WHERE player_id = $1 AND scope = $2 AND day = $3 FOR UPDATE',
+    [playerId, scope, day],
+  )
+  return row?.count ?? 0
+}
+
+async function incrementDailyActivity(client: PoolClient, playerId: string, scope: string, day: number) {
+  await client.query(`
+    INSERT INTO player_activity_limits (player_id, scope, day, count) VALUES ($1, $2, $3, 1)
+    ON CONFLICT (player_id, scope, day) DO UPDATE SET count = player_activity_limits.count + 1
+  `, [playerId, scope, day])
+}
+
+async function checkAndRecordTargetCooldown(
+  client: PoolClient, playerId: string, scope: string, targetId: string, now: number, cooldownMs: number, code: string, message: string,
+) {
+  const { rows: [row] } = await client.query<{ last_at: string }>(
+    'SELECT last_at FROM player_match_cooldowns WHERE player_id = $1 AND scope = $2 AND target_id = $3 FOR UPDATE',
+    [playerId, scope, targetId],
+  )
+  if (row && now - Number(row.last_at) < cooldownMs) throw new GameError(409, code, message)
+  await client.query(`
+    INSERT INTO player_match_cooldowns (player_id, scope, target_id, last_at) VALUES ($1, $2, $3, $4)
+    ON CONFLICT (player_id, scope, target_id) DO UPDATE SET last_at = EXCLUDED.last_at
+  `, [playerId, scope, targetId, now])
+}
 
 export interface CharacterRow {
   id: string
@@ -603,11 +640,20 @@ interface ArtifactRow {
 
 type ArtifactLossCause = NonNullable<PlayerDTO['artifactLoss']>['cause']
 
-/** 把真品从执棒者手里拿走：摘下配装、按守擂届数补偿玄铁、留一条失棒记录，并向全服传告 */
+/** 把真品从执棒者手里拿走：摘下主武器与伙伴武器槽、按守擂届数补偿玄铁、留一条失棒记录，并向全服传告 */
 async function takeArtifact(client: PoolClient, holder: Character, row: ArtifactRow, now: number, cause: ArtifactLossCause, by: Character | null) {
   await client.query('DELETE FROM player_items WHERE player_id = $1 AND item_id = $2', [holder.player.id, row.item_id])
   holder.ownedItemIds = holder.ownedItemIds.filter((id) => id !== row.item_id)
   const iron = surrenderArtifact(holder.player, holder.loadouts, Number(row.held_since), now, cause !== 'BETRAY')
+  for (const preset of holder.loadouts) {
+    if (preset.weaponId === row.item_id) preset.weaponId = null
+    if (preset.companionWeapons) {
+      for (const [compId, weaponId] of Object.entries(preset.companionWeapons)) {
+        if (weaponId === row.item_id) delete preset.companionWeapons[compId]
+      }
+      if (!Object.keys(preset.companionWeapons).length) delete preset.companionWeapons
+    }
+  }
   holder.player.artifactLoss = { itemId: row.item_id, at: now, cause, iron, by: by?.player.nickname ?? null }
   holder.loadoutsDirty = true
   holder.dirty = true
@@ -667,11 +713,8 @@ async function closeStall(client: PoolClient, character: Character, row: StallRo
   return closed
 }
 
-/** 有摊位在外的侠客，每次操作前先结一次账 */
-async function settleStalls(client: PoolClient, character: Character, now: number) {
+async function settleStallRows(client: PoolClient, character: Character, rows: readonly StallRow[], now: number) {
   const { player } = character
-  if (!player.stallOpen) return
-  const { rows } = await client.query<StallRow>('SELECT * FROM stall_listings WHERE seller_id = $1 ORDER BY created_at, id FOR UPDATE', [player.id])
   let open = 0
   let silver = 0
   let returned = 0
@@ -685,6 +728,14 @@ async function settleStalls(client: PoolClient, character: Character, now: numbe
     player.stallOpen = open
     character.dirty = true
   }
+}
+
+/** 有摊位在外的侠客，每次操作前先结一次账；按 id 升序加锁与买摊保持一致顺序 */
+async function settleStalls(client: PoolClient, character: Character, now: number) {
+  const { player } = character
+  if (!player.stallOpen) return
+  const { rows } = await client.query<StallRow>('SELECT * FROM stall_listings WHERE seller_id = $1 ORDER BY id FOR UPDATE', [player.id])
+  await settleStallRows(client, character, rows, now)
 }
 
 interface AuctionRow {
@@ -766,7 +817,7 @@ async function saveCharacter(client: PoolClient, character: Character, now: numb
   )
 }
 
-async function writeAction<T>(request: FastifyRequest, apply: ApplyAction<T>): Promise<{
+async function writeAction<T>(request: FastifyRequest, apply: ApplyAction<T>, options?: { skipSettleStalls?: boolean }): Promise<{
   response: GameAction<T>
   updates: PlayerSnapshot[]
   broadcasts?: WsServerEvent[]
@@ -779,12 +830,7 @@ async function writeAction<T>(request: FastifyRequest, apply: ApplyAction<T>): P
   if (typeof requestId !== 'string' || !UUID.test(requestId)) {
     throw new GameError(400, 'INVALID_REQUEST_KEY', '操作编号有误，请重试')
   }
-  const input = JSON.stringify([request.method, request.url, request.body ?? null], (_key, value) =>
-    value && typeof value === 'object' && !Array.isArray(value)
-      ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key]]))
-      : value,
-  )
-  const fingerprint = createHash('sha256').update(input).digest('hex')
+  const fingerprint = requestFingerprint(request.method, request.url, request.body)
 
   let relatedIds: readonly string[] = []
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -806,7 +852,7 @@ async function writeAction<T>(request: FastifyRequest, apply: ApplyAction<T>): P
         }
 
         await touchArtifact(client, character, now)
-        await settleStalls(client, character, now)
+        if (!options?.skipSettleStalls) await settleStalls(client, character, now)
         const patrolChanged = await settlePatrol(character, now, client)
         const recruitedBefore = recruitedCompanionIds(character.companionAffinity)
         const { result, changed: applied, related = [] } = await apply(character, now, client, async (ids) => {
@@ -832,7 +878,10 @@ async function writeAction<T>(request: FastifyRequest, apply: ApplyAction<T>): P
         const changed = patrolChanged || applied || !!character.dirty || !!character.loadoutsDirty
         if (changed) await saveCharacter(client, character, now)
         for (const other of related) await saveCharacter(client, other, now)
-        await client.query('INSERT INTO player_actions VALUES ($1, $2, $3, $4)', [row.id, requestId, fingerprint, result])
+        await client.query(
+          'INSERT INTO player_actions (player_id, request_id, fingerprint, result) VALUES ($1, $2, $3, $4)',
+          [row.id, requestId, fingerprint, result],
+        )
         await client.query('INSERT INTO player_activity_days (player_id, day) VALUES ($1, $2) ON CONFLICT DO NOTHING', [row.id, beijingDay(now)])
         const latest = snapshot(character, now)
         const updates = changed ? [latest] : []
@@ -1044,6 +1093,18 @@ export function registerGame(app: FastifyInstance, rooms: ReturnType<typeof regi
       const { rowCount: leading } = await client.query(
         'SELECT 1 FROM ghost_auctions WHERE leader_id = $1 AND NOT claimed AND closes_at > $2', [row.id, now])
       if (leading) throw new GameError(409, 'DELETE_AUCTION_LEADING', '你在鬼市暗拍里领先，落槌后才能删除')
+      const { rowCount: holdingArtifact } = await client.query(
+        'SELECT 1 FROM unique_artifacts WHERE holder_id = $1 FOR UPDATE', [row.id])
+      const { rowCount: hasArtifactItem } = await client.query(
+        'SELECT 1 FROM player_items WHERE player_id = $1 AND item_id = $2', [row.id, DAGOU_STAFF.itemId])
+      if (holdingArtifact || hasArtifactItem) {
+        throw new GameError(409, 'DELETE_HOLDING_ARTIFACT', '你正执掌全服唯一神兵，请先交出或待收回后再删除角色')
+      }
+      const { rowCount: openStalls } = await client.query(
+        'SELECT 1 FROM stall_listings WHERE seller_id = $1 LIMIT 1', [row.id])
+      if (openStalls) {
+        throw new GameError(409, 'DELETE_HAS_OPEN_STALLS', '你在鬼市还有未收摊的摊位，请先撤摊或收账后再删除角色')
+      }
       return archiveAndDeletePlayer(client, row.id, 'PLAYER', now)
     })
     // 其他设备上的连接一并断开，它们重连时会回到建角
@@ -1062,8 +1123,8 @@ export function registerGame(app: FastifyInstance, rooms: ReturnType<typeof regi
     }, true)
   })
 
-  async function respond<T>(request: FastifyRequest, apply: ApplyAction<T>) {
-    const { response, updates, broadcasts = [], whispers = [] } = await writeAction(request, apply)
+  async function respond<T>(request: FastifyRequest, apply: ApplyAction<T>, options?: { skipSettleStalls?: boolean }) {
+    const { response, updates, broadcasts = [], whispers = [] } = await writeAction(request, apply, options)
     for (const updated of updates) rooms.publish(updated)
     for (const event of broadcasts) rooms.announce(event)
     for (const { playerId, event } of whispers) rooms.sendToPlayer(playerId, event)
@@ -1129,13 +1190,22 @@ export function registerGame(app: FastifyInstance, rooms: ReturnType<typeof regi
         throw new GameError(400, 'HUASHAN_INVALID_TARGET', '请选择一名榜上侠客')
       }
       const target = targetPlayerId.toLowerCase()
-      await readRelated([target])
+      if (target === id) throw new GameError(400, 'INVALID_PARTNER', '请选择另一位侠客')
+      const day = huashanDay(now)
+      if (await dailyActivityCount(client, id, 'huashan_challenge', day) >= ARENA_DAILY_CHALLENGE_CAP) {
+        throw new GameError(409, 'HUASHAN_DAILY_LIMIT', `今日华山论剑挑战次数已用尽（每日上限 ${ARENA_DAILY_CHALLENGE_CAP} 次）`)
+      }
       await lockHuashanSeason(client, seasonId, true)
       const { rows: entries } = await client.query<HuashanRow>(`SELECT * FROM huashan_entries
         WHERE season_id = $1 AND player_id = ANY($2::uuid[]) ORDER BY player_id FOR UPDATE`, [seasonId, [id, target]])
       const attacker = entries.find((entry) => entry.player_id === id)
       const defender = entries.find((entry) => entry.player_id === target)
       if (!attacker || !defender) throw new GameError(409, 'HUASHAN_MIRROR_REQUIRED', '请先登记镜像，并选择本届在榜对手')
+      await checkAndRecordTargetCooldown(
+        client, id, 'huashan', target, now, ARENA_TARGET_COOLDOWN_MS,
+        'HUASHAN_TARGET_COOLDOWN', '刚与这位侠客交过手，10 分钟后再来论剑',
+      )
+      await incrementDailyActivity(client, id, 'huashan_challenge', day)
       const { report, winnerId, delta } = mirrorDuel(character, attacker, defender, now, '华山论剑 · 镜像挑战', true)
       await client.query(`UPDATE huashan_entries SET matches = matches + 1,
         wins = wins + CASE WHEN player_id = $3 THEN 1 ELSE 0 END,
@@ -1203,8 +1273,38 @@ export function registerGame(app: FastifyInstance, rooms: ReturnType<typeof regi
     return { result: { action, ...award, ingot }, changed: true }
   }))
 
+  async function readSectContestBoard(client: PoolClient, playerId: string, sectId: string, weekId: number): Promise<SectContestBoardDTO> {
+    const chief = await readSectChief(client, sectId, weekId)
+    const { rows } = await client.query<MirrorRankRow & { rank: number }>(`WITH ranked AS (
+      SELECT *, row_number() OVER (ORDER BY ${MIRROR_RANK_ORDER})::integer AS rank
+      FROM sect_contest_entries WHERE sect_id = $1 AND week_id = $2 AND NOT withdrawn
+    ) SELECT * FROM ranked WHERE rank <= 100 OR player_id = $3 ORDER BY rank`, [sectId, weekId, playerId])
+    const self = rows.find((row) => row.player_id === playerId)
+    return {
+      sectId, weekId, endsAt: sectContestEndsAt(weekId), chief,
+      self: self ? mirrorRankEntry(self) : null, leaderboard: rows.filter((row) => row.rank <= 100).map(mirrorRankEntry),
+    }
+  }
+
   app.get('/api/v1/sect/contest', async (request): Promise<SectContestBoardDTO> => {
     const { accountId } = await requireSession(request)
+    // 先走只读快照；上周已结榜时直接返回，不抢占门派排他咨询锁
+    const fast = await transaction(async (client) => {
+      const { rows: [row] } = await client.query<{ id: string; sect_id: string | null }>(
+        `SELECT id, profile->>'currentSectId' AS sect_id FROM players WHERE account_id = $1`, [accountId],
+      )
+      if (!row) throw new GameError(404, 'PLAYER_NOT_CREATED', '先创建你的角色')
+      const { id, sect_id: sectId } = row
+      if (!sectId) throw new GameError(409, 'SECT_CONTEST_MEMBERSHIP_REQUIRED', '拜入师门后可查看本门演武')
+      const weekId = sectContestWeek(await serverTime(client))
+      const { rowCount: closed } = await client.query(
+        'SELECT 1 FROM sect_contest_results WHERE sect_id = $1 AND week_id = $2', [sectId, weekId - 1],
+      )
+      if (!closed) return null
+      return readSectContestBoard(client, id, sectId, weekId)
+    }, true)
+    if (fast) return fast
+
     return transaction(async (client) => {
       const { rows: [row] } = await client.query<{ id: string; sect_id: string | null }>(
         `SELECT id, profile->>'currentSectId' AS sect_id FROM players WHERE account_id = $1 FOR SHARE`, [accountId],
@@ -1213,14 +1313,7 @@ export function registerGame(app: FastifyInstance, rooms: ReturnType<typeof regi
       const { id, sect_id: sectId } = row
       if (!sectId) throw new GameError(409, 'SECT_CONTEST_MEMBERSHIP_REQUIRED', '拜入师门后可查看本门演武')
       const { weekId } = await settleSectContest(client, sectId)
-      const chief = await readSectChief(client, sectId, weekId)
-      const { rows } = await client.query<MirrorRankRow & { rank: number }>(`WITH ranked AS (
-        SELECT *, row_number() OVER (ORDER BY ${MIRROR_RANK_ORDER})::integer AS rank
-        FROM sect_contest_entries WHERE sect_id = $1 AND week_id = $2 AND NOT withdrawn
-      ) SELECT * FROM ranked WHERE rank <= 100 OR player_id = $3 ORDER BY rank`, [sectId, weekId, id])
-      const self = rows.find((row) => row.player_id === id)
-      return { sectId, weekId, endsAt: sectContestEndsAt(weekId), chief,
-        self: self ? mirrorRankEntry(self) : null, leaderboard: rows.filter((row) => row.rank <= 100).map(mirrorRankEntry) }
+      return readSectContestBoard(client, id, sectId, weekId)
     })
   })
 
@@ -1258,12 +1351,21 @@ export function registerGame(app: FastifyInstance, rooms: ReturnType<typeof regi
       return { result: { action }, changed: false }
     }
 
+    const day = huashanDay(now)
+    if (await dailyActivityCount(client, id, 'sect_contest_challenge', day) >= ARENA_DAILY_CHALLENGE_CAP) {
+      throw new GameError(409, 'SECT_CONTEST_DAILY_LIMIT', `今日门派演武挑战次数已用尽（每日上限 ${ARENA_DAILY_CHALLENGE_CAP} 次）`)
+    }
     const { rows: entries } = await client.query<MirrorRankRow>(`SELECT player_id, mirror, rating, wins, matches
       FROM sect_contest_entries WHERE sect_id = $1 AND week_id = $2 AND NOT withdrawn AND player_id = ANY($3::uuid[])`,
     [sect.id, weekId, [id, target]])
     const attacker = entries.find((entry) => entry.player_id === id)
     const defender = entries.find((entry) => entry.player_id === target)
     if (!attacker || !defender) throw new GameError(409, 'SECT_CONTEST_MIRROR_REQUIRED', '请先登记镜像，并选择本届在榜同门')
+    await checkAndRecordTargetCooldown(
+      client, id, 'sect_contest', target!, now, ARENA_TARGET_COOLDOWN_MS,
+      'SECT_CONTEST_TARGET_COOLDOWN', '刚与这位同门切磋过，10 分钟后再来较量',
+    )
+    await incrementDailyActivity(client, id, 'sect_contest_challenge', day)
     const { report, winnerId, delta } = mirrorDuel(character, attacker, defender, now, `${sect.name} · 门派演武`)
     await client.query(`UPDATE sect_contest_entries SET matches = matches + 1,
       wins = wins + CASE WHEN player_id = $4 THEN 1 ELSE 0 END,
@@ -1347,8 +1449,9 @@ export function registerGame(app: FastifyInstance, rooms: ReturnType<typeof regi
     return report
   }
 
-  /** 全服一把事务锁：值守结算、亲自出战与改值守都在锁内，城门推进的先后与时间一致 */
-  const lockXiangyang = (client: PoolClient) => client.query('SELECT pg_advisory_xact_lock(834, 0)')
+  /** 按城门拆分事务锁（EAST=834, NORTH=835, WATER=836）：三门并行推进，门内先后顺序与时间一致 */
+  const lockXiangyangGate = (client: PoolClient, gate: XiangyangGateId) =>
+    client.query('SELECT pg_advisory_xact_lock($1, 0)', [XIANGYANG_GATE_LOCK[gate]])
 
   /** 在一门打一仗：先记上出战者（守军人数算上自己），再锁城门、按当下波次开打，记战功与战报 */
   async function xiangyangFight(client: PoolClient, input: {
@@ -1379,28 +1482,36 @@ export function registerGame(app: FastifyInstance, rooms: ReturnType<typeof regi
     }
   }
 
+  /** 仅当全服三门都无更早的未结余令时推进已封榜周水位 */
+  async function advanceXiangyangSettlement(client: PoolClient, cutoff?: number) {
+    await client.query('SELECT pg_advisory_xact_lock($1, 0)', [XIANGYANG_SETTLEMENT_LOCK])
+    const until = cutoff ?? await serverTime(client)
+    const { rows: [{ next_due: nextDue }] } = await client.query<{ next_due: string | null }>(
+      'SELECT min(due_at) AS next_due FROM xiangyang_posts WHERE due_at <= $1', [until])
+    const settledAt = nextDue ? Number(nextDue) - 1 : until
+    await client.query(`INSERT INTO xiangyang_settlement (closed_war) VALUES ($1)
+      ON CONFLICT (singleton) DO UPDATE SET closed_war = EXCLUDED.closed_war
+      WHERE xiangyang_settlement.closed_war < EXCLUDED.closed_war`, [xiangyangWar(settledAt).id - 1])
+  }
+
   // 收兵时同一人的余令（至多三道）一起提交，城门、战报和下次到期时刻随事务一同推进。
   const batchLimit = 6
-  async function sweepXiangyangBatch(client: PoolClient, cutoff?: number) {
-    await lockXiangyang(client)
+  async function sweepXiangyangGateBatch(client: PoolClient, gate: XiangyangGateId, cutoff?: number) {
+    await lockXiangyangGate(client, gate)
     const until = cutoff ?? await serverTime(client)
     for (let fought = 0; fought < batchLimit;) {
-      const { rows: [post] } = await client.query<XiangyangPostRow>(
-        'SELECT * FROM xiangyang_posts WHERE due_at <= $1 ORDER BY due_at, player_id LIMIT 1', [until])
-      if (!fought || !post) {
-        // 恰好在收兵时刻到期的余令仍属于旧周，最后一批提交后才能封榜。
-        const settledAt = post ? Number(post.due_at) - 1 : until
-        await client.query(`INSERT INTO xiangyang_settlement (closed_war) VALUES ($1)
-          ON CONFLICT (singleton) DO UPDATE SET closed_war = EXCLUDED.closed_war
-          WHERE xiangyang_settlement.closed_war < EXCLUDED.closed_war`, [xiangyangWar(settledAt).id - 1])
-      }
+      const { rows: [post] } = await client.query<XiangyangPostRow>(`
+        SELECT p.* FROM xiangyang_posts p
+        LEFT JOIN xiangyang_entries e ON e.war_id = p.due_war AND e.player_id = p.player_id
+        WHERE p.due_at <= $1 AND COALESCE(e.gate, p.gate) = $2
+        ORDER BY p.due_at, p.player_id LIMIT 1`, [until, gate])
       if (!post) return 'done'
       const { rowCount: free } = await client.query('SELECT 1 FROM players WHERE id = $1 FOR KEY SHARE SKIP LOCKED', [post.player_id])
       if (!free) return 'busy'
       const war = xiangyangWarOf(post.due_war)
       const at = Number(post.due_at)
       const entry = await xiangyangEntry(client, war.id, post.player_id)
-      const gate = entry?.gate ?? post.gate
+      const effectiveGate = entry?.gate ?? post.gate
       const turn = xiangyangAutoTurn(war, entryOrders(entry, at), at)
       if (fought + turn.count > batchLimit) return 'more'
       const fighter = mirrorFighter(post.mirror)
@@ -1408,9 +1519,9 @@ export function registerGame(app: FastifyInstance, rooms: ReturnType<typeof regi
       try {
         for (let order = 0; order < turn.count; order++) {
           await xiangyangFight(client, {
-            warId: war.id, gate, playerId: post.player_id, at, auto: true, drum: false,
+            warId: war.id, gate: effectiveGate, playerId: post.player_id, at, auto: true, drum: false,
             fight: (wave) => {
-              try { return xiangyangBattle(fighter, gate, wave, at, '襄阳值守') }
+              try { return xiangyangBattle(fighter, effectiveGate, wave, at, '襄阳值守') }
               catch (cause) { throw new InvalidXiangyangMirror('值守镜像无法出战', { cause }) }
             },
           })
@@ -1434,30 +1545,47 @@ export function registerGame(app: FastifyInstance, rooms: ReturnType<typeof regi
   class InvalidXiangyangMirror extends Error {}
   class XiangyangOrdersDue extends Error {
     until: number
-    constructor(until: number) { super(); this.until = until }
+    gate: XiangyangGateId
+    constructor(until: number, gate: XiangyangGateId) { super(); this.until = until; this.gate = gate }
   }
 
-  let sweeping: Promise<void> | undefined
+  const xiangyangDrillAt = new Map<string, number>()
+  const xiangyangDrillPruner = setInterval(() => {
+    const cutoff = Date.now() - XIANGYANG_DRILL_COOLDOWN_MS * 4
+    for (const [playerId, at] of xiangyangDrillAt) if (at < cutoff) xiangyangDrillAt.delete(playerId)
+  }, 5 * 60_000)
+  xiangyangDrillPruner.unref()
+
+  const sweepingGates: Partial<Record<XiangyangGateId, Promise<void>>> = {}
+  const requestedGateThrough: Record<XiangyangGateId, number> = { EAST: 0, NORTH: 0, WATER: 0 }
   let stopping = false
-  let requestedThrough = 0
-  function drainXiangyang(until = 0) {
+  function drainXiangyangGate(gate: XiangyangGateId, until = 0) {
     if (stopping) return Promise.resolve()
-    requestedThrough = Math.max(requestedThrough, until)
-    return sweeping ??= (async () => {
+    requestedGateThrough[gate] = Math.max(requestedGateThrough[gate], until)
+    return sweepingGates[gate] ??= (async () => {
       try {
         while (!stopping) {
-          const target = requestedThrough
-          const status = await transaction((client) => sweepXiangyangBatch(client, target || undefined))
-          if (status === 'done' && requestedThrough === target) return
-          if (status === 'busy') await delay(25)
-          else await yieldToLoop()
+          const target = requestedGateThrough[gate]
+          const status = await transaction((client) => sweepXiangyangGateBatch(client, gate, target || undefined))
+          if (status === 'done') {
+            await transaction((client) => advanceXiangyangSettlement(client, target || undefined))
+            if (requestedGateThrough[gate] === target) return
+          } else if (status === 'busy') {
+            await transaction((client) => advanceXiangyangSettlement(client, target || undefined))
+            await delay(25)
+          } else {
+            await yieldToLoop()
+          }
         }
       } finally {
-        // 与最后一次检查在同一微任务里交还调度权，下一次唤醒可立即开新批。
-        sweeping = undefined
-        requestedThrough = 0
+        sweepingGates[gate] = undefined
+        requestedGateThrough[gate] = 0
       }
     })()
+  }
+  function drainXiangyang(until = 0) {
+    if (stopping) return Promise.resolve()
+    return Promise.all(XIANGYANG_GATES.map(({ id }) => drainXiangyangGate(id, until))).then(() => undefined)
   }
   function wakeXiangyang(until?: number) {
     void drainXiangyang(until).catch((error) => app.log.error(error))
@@ -1468,7 +1596,9 @@ export function registerGame(app: FastifyInstance, rooms: ReturnType<typeof regi
   app.addHook('preClose', async () => {
     stopping = true
     clearInterval(xiangyangSweeper)
-    await sweeping?.catch((error) => app.log.error(error))
+    clearInterval(xiangyangDrillPruner)
+    xiangyangDrillAt.clear()
+    await Promise.all(Object.values(sweepingGates).filter(Boolean)).catch((error) => app.log.error(error))
   })
 
   /** 值守此门：镜像按当下配装；镜像下一次替你出战按手上的军令重排 */
@@ -1575,15 +1705,30 @@ export function registerGame(app: FastifyInstance, rooms: ReturnType<typeof regi
       if (typeof wave !== 'number' || !Number.isInteger(wave) || wave < 1 || wave > XIANGYANG_WAVES) {
         throw new GameError(400, 'XIANGYANG_INVALID_WAVE', `演练只能选第 1 至 ${XIANGYANG_WAVES} 波`)
       }
+      const lastDrill = xiangyangDrillAt.get(player.id)
+      if (lastDrill !== undefined && now - lastDrill < XIANGYANG_DRILL_COOLDOWN_MS) {
+        throw new GameError(429, 'XIANGYANG_DRILL_COOLDOWN', '城头演练歇息片刻，30 秒后再来')
+      }
       const report = xiangyangBattle(duelFighter(character), gate, wave, now, '城头演练', character.ownedItemIds)
+      xiangyangDrillAt.set(player.id, now)
       return { result: { action: 'drill', report, merit: xiangyangMerit(report) }, changed: false }
     }
     if (body.action !== 'sortie' && body.action !== 'post') throw new GameError(400, 'XIANGYANG_INVALID_ACTION', '请选择出战、值守、演练或领赏')
-    await lockXiangyang(client)
+    const { rows: [ownPost] } = await client.query<{ gate: XiangyangGateId; due_war: number; due_at: string }>(
+      'SELECT gate, due_war, due_at FROM xiangyang_posts WHERE player_id = $1', [player.id])
+    const ownPostGate = ownPost ? ((await xiangyangEntry(client, ownPost.due_war, player.id))?.gate ?? ownPost.gate) : null
+    if (ownPost && Number(ownPost.due_at) <= now && ownPostGate && ownPostGate !== gate) {
+      throw new XiangyangOrdersDue(now, ownPostGate)
+    }
+    const lockGate: XiangyangGateId = body.action === 'post' && ownPostGate ? ownPostGate : gate
+    await lockXiangyangGate(client, lockGate)
     now = Math.max(now, await serverTime(client))
     const war = xiangyangWar(now)
-    const { rowCount: due } = await client.query('SELECT 1 FROM xiangyang_posts WHERE due_at <= $1 LIMIT 1', [now])
-    if (due) throw new XiangyangOrdersDue(now)
+    const { rowCount: due } = await client.query(`
+      SELECT 1 FROM xiangyang_posts p
+      LEFT JOIN xiangyang_entries e ON e.war_id = p.due_war AND e.player_id = p.player_id
+      WHERE p.due_at <= $1 AND COALESCE(e.gate, p.gate) = $2 LIMIT 1`, [now, lockGate])
+    if (due) throw new XiangyangOrdersDue(now, lockGate)
     const entry = await xiangyangEntry(client, war.id, player.id)
     if (body.action === 'post') {
       await saveXiangyangPost(client, character, gate, war, entryOrders(entry, now), now)
@@ -1600,7 +1745,7 @@ export function registerGame(app: FastifyInstance, rooms: ReturnType<typeof regi
       warId: war.id, gate, playerId: player.id, at: now, auto: false, drum,
       fight: (wave) => {
         const report = xiangyangBattle(duelFighter(character), gate, wave, now, '襄阳守城', character.ownedItemIds)
-        creditBattleEffectLoot(player, report)
+        if (report.winner === 'ALLY') creditBattleEffectLoot(player, report)
         spendBattleMedicines(player, report)
         return report
       },
@@ -1613,14 +1758,31 @@ export function registerGame(app: FastifyInstance, rooms: ReturnType<typeof regi
     return { result: { action: 'sortie', drum, ...sortie }, changed: true }
   })
 
-  app.post('/api/v1/xiangyang', async (request) => {
+  const XIANGYANG_DRAIN_TIMEOUT_MS = Number(process.env.XIANGYANG_DRAIN_TIMEOUT_MS) > 0
+    ? Number(process.env.XIANGYANG_DRAIN_TIMEOUT_MS)
+    : 8_000
+
+  app.post('/api/v1/xiangyang', async (request, reply: FastifyReply) => {
+    const deadline = Date.now() + XIANGYANG_DRAIN_TIMEOUT_MS
     for (;;) {
       try { return await actXiangyang(request) }
       catch (error) {
         if (!(error instanceof XiangyangOrdersDue)) throw error
-        // 先释放角色行，让后台按先后结掉旧军令，再用同一操作编号出战或换防。
-        await drainXiangyang(error.until)
+        const remaining = deadline - Date.now()
+        if (remaining <= 0) {
+          reply.header('Retry-After', '3')
+          return reply.code(503).send({ code: 'XIANGYANG_BUSY', message: '襄阳军情正在集中结算，请稍后再试' })
+        }
+        // 先释放角色行，让后台按城门先后结掉旧军令，再用同一操作编号出战或换防。
+        const timedOut = await Promise.race([
+          drainXiangyangGate(error.gate, error.until).then(() => false),
+          delay(remaining).then(() => true),
+        ])
         if (stopping) throw new GameError(503, 'SERVER_CLOSING', '服务正在关闭，请稍后再试')
+        if (timedOut) {
+          reply.header('Retry-After', '3')
+          return reply.code(503).send({ code: 'XIANGYANG_BUSY', message: '襄阳军情正在集中结算，请稍后再试' })
+        }
       }
     }
   })
@@ -1999,9 +2161,8 @@ export function registerGame(app: FastifyInstance, rooms: ReturnType<typeof regi
       environment: { ...battleEnvironmentAt(mapId, new Date(now)), ...battle.environment },
     })
     report.battleId = randomUUID()
-    const gainedLoot = creditBattleEffectLoot(character.player, report)
     const usedMedicine = spendBattleMedicines(character.player, report)
-    return { report, changed: gainedLoot || usedMedicine }
+    return { report, changed: usedMedicine }
   }
 
   function addStoryNarration(report: BattleReportDTO, segments: RichSegment[]) {
@@ -2256,9 +2417,9 @@ export function registerGame(app: FastifyInstance, rooms: ReturnType<typeof regi
         companionOf: (id) => equippedCompanion(character, id),
       }, now)
       report.battleId = randomUUID()
-      const gainedLoot = creditBattleEffectLoot(player, report)
       const usedMedicine = spendBattleMedicines(player, report)
-      if (report.winner !== 'ALLY') return { result: { action, report }, changed: gainedLoot || usedMedicine }
+      if (report.winner !== 'ALLY') return { result: { action, report }, changed: usedMedicine }
+      creditBattleEffectLoot(player, report)
       settle(character, now)
       const items = newRank > rank || finale ? await grantSectPromotion(client, character, sect, newRank, now) : []
       if (exam?.completionFlag && !flags.includes(exam.completionFlag)) player.sectProgressFlags = [...flags, exam.completionFlag]
@@ -2316,7 +2477,10 @@ export function registerGame(app: FastifyInstance, rooms: ReturnType<typeof regi
     if (typeof masked !== 'boolean') throw new GameError(400, 'INVALID_GHOST_MASK', '请选择是否蒙面')
     const result = appraiseGhostCurio(character.player, activeLoadout(character), character.ownedItemIds.includes(GHOST_APPRAISAL_SWORD),
       masked, now, (delta) => changeKarma(character, delta, now))
-    if ('error' in result) throw new GameError(409, 'SILVER_INSUFFICIENT', result.error)
+    if ('error' in result) {
+      const code = 'code' in result && typeof result.code === 'string' ? result.code : 'SILVER_INSUFFICIENT'
+      throw new GameError(409, code, result.error)
+    }
     if (result.swordFound) await grantItems(client, character, [GHOST_APPRAISAL_SWORD])
     return { result, changed: true }
   }))
@@ -2555,18 +2719,24 @@ export function registerGame(app: FastifyInstance, rooms: ReturnType<typeof regi
       }
 
       if (action !== 'bid' || typeof maxPrice !== 'number') throw new GameError(400, 'INVALID_AUCTION', '请填心理价出价')
+      if (player.level < AUCTION_MIN_LEVEL) throw new GameError(409, 'AUCTION_LEVEL_REQUIRED', `等级达到 ${AUCTION_MIN_LEVEL} 级才能参与鬼市暗拍`)
       if (day !== auctionDay(now)) throw new GameError(409, 'AUCTION_CHANGED', '暗拍已换场，请刷新')
       await client.query('SELECT pg_advisory_xact_lock(833, $1)', [day])
       const config = auctionLot(day)
+      const baseWindow = auctionWindow(day)
       await client.query(`INSERT INTO ghost_auctions (day, item_id, start_price, price, closes_at, mask_salt)
         VALUES ($1, $2, $3, $3, $4, $5) ON CONFLICT (day) DO NOTHING`,
-      [day, config.itemId, config.startPrice, auctionWindow(day).closesAt, randomUUID()])
+      [day, config.itemId, config.startPrice, baseWindow.closesAt, randomUUID()])
       const { rows: [lot] } = await client.query<AuctionRow>('SELECT * FROM ghost_auctions WHERE day = $1 FOR UPDATE', [day])
       if (now >= Number(lot.closes_at)) throw new GameError(409, 'AUCTION_CLOSED', '今晚的暗拍已经落槌')
       if (ownsAuctionLot(lot.item_id, learnedSkills, ownedItemIds)) throw new GameError(409, 'AUCTION_OWNED', '你已拥有这件拍品')
       const placed = placeAuctionBid({ price: lot.price, bids: lot.bids, leader: lot.leader_id, leaderMax: lot.leader_max ?? lot.price }, player.id, maxPrice)
       if ('error' in placed) throw new GameError(409, 'AUCTION_BID_TOO_LOW', placed.error)
-      if (player.goldIngot < placed.charge) throw new GameError(409, 'INGOT_INSUFFICIENT', `元宝不足：心理价要先冻结 ${placed.charge} 元宝`)
+      // 非领先者须真实持有心理价元宝（防止 0 元宝抬价、探测心理价与恶意顺延）；领先者加码校验差额
+      const requiredBalance = lot.leader_id === player.id ? Math.max(0, maxPrice - (lot.leader_max ?? lot.price)) : maxPrice
+      if (player.goldIngot < requiredBalance || player.goldIngot < placed.charge) {
+        throw new GameError(409, 'INGOT_INSUFFICIENT', `元宝不足：心理价需至少持有 ${Math.max(requiredBalance, placed.charge)} 元宝`)
+      }
 
       const related: Character[] = []
       if (placed.refund) {
@@ -2582,8 +2752,9 @@ export function registerGame(app: FastifyInstance, rooms: ReturnType<typeof regi
       }
       player.goldIngot -= placed.charge
       logIngot(character, -placed.charge, 'auction-bid')
-      // 加码心理价不算出价，不顺延落槌
-      const closesAt = placed.entries.length ? softCloseAt(Number(lot.closes_at), now) : Number(lot.closes_at)
+      // 加码心理价不算出价，不顺延落槌；顺延封顶不超过原落槌时间 + 30 分钟
+      const maxClosesAt = baseWindow.closesAt + AUCTION_MAX_EXTENSION_MS
+      const closesAt = placed.entries.length ? Math.min(maxClosesAt, softCloseAt(Number(lot.closes_at), now)) : Number(lot.closes_at)
       await client.query('UPDATE ghost_auctions SET price = $2, leader_id = $3, leader_max = $4, bids = $5, closes_at = $6 WHERE day = $1',
         [day, placed.lot.price, placed.lot.leader, placed.lot.leaderMax, placed.lot.bids, closesAt])
       for (const [index, entry] of placed.entries.entries()) {
@@ -2634,65 +2805,86 @@ export function registerGame(app: FastifyInstance, rooms: ReturnType<typeof regi
     }, true)
   })
 
-  app.post('/api/v1/market/stalls', (request) => respond<StallResult>(request, async (character, now, client) => {
-    requireFeature(character.player, 'GHOST')
-    const body = objectBody(request.body)
-    const { action, listingId, qty, unitPrice } = body
-    const { player } = character
-    const inventory = stallInventory(player)
-    // 收摊结算由 writeAction 在每次操作前完成，这里无事可做
-    if (action === 'collect') return { result: { action }, changed: false }
+  app.post('/api/v1/market/stalls', (request) => {
+    const raw = request.body && typeof request.body === 'object' && !Array.isArray(request.body)
+      ? request.body as Record<string, unknown>
+      : undefined
+    const isPlayerBuy = raw?.action === 'buy' && typeof raw.listingId === 'string' && !raw.listingId.startsWith('sys:') && UUID.test(raw.listingId)
+    return respond<StallResult>(request, async (character, now, client) => {
+      requireFeature(character.player, 'GHOST')
+      const body = objectBody(request.body)
+      const { action, listingId, qty, unitPrice } = body
+      const { player } = character
+      const inventory = stallInventory(player)
+      // 收摊结算由 writeAction 在每次操作前完成，这里无事可做
+      if (action === 'collect') return { result: { action }, changed: false }
 
-    if (action === 'list') {
-      const { rows: [{ count }] } = await client.query<{ count: number }>('SELECT count(*)::int AS count FROM stall_listings WHERE seller_id = $1', [player.id])
-      const offer = checkStallOffer({ level: player.level, silver: player.silver, openCount: count, inventory }, body)
-      if ('error' in offer) throw new GameError(409, 'STALL_OFFER_REJECTED', offer.error)
-      const { goods } = offer
-      const id = randomUUID()
-      moveStallGoods(inventory, goods.kind, goods.id, -offer.qty)
-      player.silver -= offer.fee
-      player.stallOpen = count + 1
-      await client.query(`INSERT INTO stall_listings (id, seller_id, kind, goods_id, qty, unit_price, created_at, expires_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, [id, player.id, goods.kind, goods.id, offer.qty, offer.unitPrice, now, now + STALL.durationMs])
-      return { result: { action, listingId: id, kind: goods.kind, goodsId: goods.id, qty: offer.qty, unitPrice: offer.unitPrice, fee: offer.fee }, changed: true }
-    }
+      if (action === 'list') {
+        const { rows: [{ count }] } = await client.query<{ count: number }>('SELECT count(*)::int AS count FROM stall_listings WHERE seller_id = $1', [player.id])
+        const offer = checkStallOffer({ level: player.level, silver: player.silver, openCount: count, inventory }, body)
+        if ('error' in offer) throw new GameError(409, 'STALL_OFFER_REJECTED', offer.error)
+        const { goods } = offer
+        const id = randomUUID()
+        moveStallGoods(inventory, goods.kind, goods.id, -offer.qty)
+        player.silver -= offer.fee
+        player.stallOpen = count + 1
+        await client.query(`INSERT INTO stall_listings (id, seller_id, kind, goods_id, qty, unit_price, created_at, expires_at)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, [id, player.id, goods.kind, goods.id, offer.qty, offer.unitPrice, now, now + STALL.durationMs])
+        return { result: { action, listingId: id, kind: goods.kind, goodsId: goods.id, qty: offer.qty, unitPrice: offer.unitPrice, fee: offer.fee }, changed: true }
+      }
 
-    if (typeof listingId !== 'string') throw new GameError(400, 'INVALID_STALL_ACTION', '请选择一个摊位')
-    if (action === 'buy' && listingId.startsWith('sys:')) {
-      const bought = buySystemStall(player, inventory, listingId, now)
-      if ('error' in bought) throw new GameError(409, 'STALL_UNAVAILABLE', bought.error)
-      return { result: { action, kind: bought.goods.kind, goodsId: bought.goods.id, qty: bought.qty, spent: bought.spent }, changed: true }
-    }
-    if (!UUID.test(listingId)) throw new GameError(400, 'INVALID_STALL_ACTION', '请选择一个摊位')
-    const { rows: [row] } = await client.query<StallRow>('SELECT * FROM stall_listings WHERE id = $1 FOR UPDATE', [listingId])
+      if (typeof listingId !== 'string') throw new GameError(400, 'INVALID_STALL_ACTION', '请选择一个摊位')
+      if (action === 'buy' && listingId.startsWith('sys:')) {
+        const bought = buySystemStall(player, inventory, listingId, now)
+        if ('error' in bought) throw new GameError(409, 'STALL_UNAVAILABLE', bought.error)
+        return { result: { action, kind: bought.goods.kind, goodsId: bought.goods.id, qty: bought.qty, spent: bought.spent }, changed: true }
+      }
+      if (!UUID.test(listingId)) throw new GameError(400, 'INVALID_STALL_ACTION', '请选择一个摊位')
 
-    if (action === 'cancel') {
-      if (row?.seller_id !== player.id) throw new GameError(409, 'STALL_UNAVAILABLE', '这个摊位已经收掉了')
-      await closeStall(client, character, row, now, true)
-      player.stallOpen = Math.max(0, (player.stallOpen ?? 1) - 1)
-      return { result: { action, kind: row.kind, goodsId: row.goods_id, returned: row.qty, silver: row.proceeds }, changed: true }
-    }
+      let row: StallRow | undefined
+      if (action === 'buy') {
+        // 统一按 id 升序一次锁住自己的摊位与目标摊位，彻底避免双向互买 AB-BA 死锁
+        const { rows: locked } = await client.query<StallRow>(
+          'SELECT * FROM stall_listings WHERE id = $1 OR seller_id = $2 ORDER BY id FOR UPDATE',
+          [listingId, player.id],
+        )
+        if (player.stallOpen) {
+          await settleStallRows(client, character, locked.filter((entry) => entry.seller_id === player.id), now)
+        }
+        row = locked.find((entry) => entry.id === listingId)
+      } else {
+        const { rows: [found] } = await client.query<StallRow>('SELECT * FROM stall_listings WHERE id = $1 FOR UPDATE', [listingId])
+        row = found
+      }
 
-    if (action !== 'buy') throw new GameError(400, 'INVALID_STALL_ACTION', '请选择摆摊、采买或撤摊')
-    if (typeof qty !== 'number' || !Number.isInteger(qty) || qty < 1 || typeof unitPrice !== 'number') {
-      throw new GameError(400, 'INVALID_STALL_ACTION', '请选择要买的数量')
-    }
-    if (player.level < STALL.minLevel) throw new GameError(409, 'STALL_LEVEL_REQUIRED', `等级达到 ${STALL.minLevel} 级才能在鬼市采买`)
-    if (!row || now >= Number(row.expires_at) || row.qty === 0) throw new GameError(409, 'STALL_UNAVAILABLE', '这个摊位已经收摊，请刷新')
-    if (row.seller_id === player.id) throw new GameError(409, 'STALL_OWN', '不能买自己摊上的东西，要收回请撤摊')
-    if (row.unit_price !== unitPrice) throw new GameError(409, 'STALL_PRICE_CHANGED', '摊位已经变了，请刷新后再买')
-    if (row.qty < qty) throw new GameError(409, 'STALL_SHORT', `这个摊位只剩 ${row.qty} 份`)
-    const spent = qty * row.unit_price
-    if (player.silver < spent) throw new GameError(409, 'SILVER_INSUFFICIENT', '纹银不足')
-    const tax = stallTax(spent)
-    player.silver -= spent
-    moveStallGoods(inventory, row.kind, row.goods_id, qty)
-    await client.query('UPDATE stall_listings SET qty = qty - $2, sold = sold + $2, proceeds = proceeds + $3 WHERE id = $1', [row.id, qty, spent - tax])
-    await client.query(`INSERT INTO stall_sales (listing_id, seller_id, buyer_id, kind, goods_id, qty, unit_price, tax, created_at)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`, [row.id, row.seller_id, player.id, row.kind, row.goods_id, qty, row.unit_price, tax, now])
-    ;(character.whispers ??= []).push({ playerId: row.seller_id, event: { event: 'STALL_SOLD', data: { kind: row.kind, goodsId: row.goods_id, qty, silver: spent - tax } } })
-    return { result: { action, kind: row.kind, goodsId: row.goods_id, qty, spent }, changed: true }
-  }))
+      if (action === 'cancel') {
+        if (row?.seller_id !== player.id) throw new GameError(409, 'STALL_UNAVAILABLE', '这个摊位已经收掉了')
+        await closeStall(client, character, row, now, true)
+        player.stallOpen = Math.max(0, (player.stallOpen ?? 1) - 1)
+        return { result: { action, kind: row.kind, goodsId: row.goods_id, returned: row.qty, silver: row.proceeds }, changed: true }
+      }
+
+      if (action !== 'buy') throw new GameError(400, 'INVALID_STALL_ACTION', '请选择摆摊、采买或撤摊')
+      if (typeof qty !== 'number' || !Number.isInteger(qty) || qty < 1 || typeof unitPrice !== 'number') {
+        throw new GameError(400, 'INVALID_STALL_ACTION', '请选择要买的数量')
+      }
+      if (player.level < STALL.minLevel) throw new GameError(409, 'STALL_LEVEL_REQUIRED', `等级达到 ${STALL.minLevel} 级才能在鬼市采买`)
+      if (!row || now >= Number(row.expires_at) || row.qty === 0) throw new GameError(409, 'STALL_UNAVAILABLE', '这个摊位已经收摊，请刷新')
+      if (row.seller_id === player.id) throw new GameError(409, 'STALL_OWN', '不能买自己摊上的东西，要收回请撤摊')
+      if (row.unit_price !== unitPrice) throw new GameError(409, 'STALL_PRICE_CHANGED', '摊位已经变了，请刷新后再买')
+      if (row.qty < qty) throw new GameError(409, 'STALL_SHORT', `这个摊位只剩 ${row.qty} 份`)
+      const spent = qty * row.unit_price
+      if (player.silver < spent) throw new GameError(409, 'SILVER_INSUFFICIENT', '纹银不足')
+      const tax = stallTax(spent)
+      player.silver -= spent
+      moveStallGoods(inventory, row.kind, row.goods_id, qty)
+      await client.query('UPDATE stall_listings SET qty = qty - $2, sold = sold + $2, proceeds = proceeds + $3 WHERE id = $1', [row.id, qty, spent - tax])
+      await client.query(`INSERT INTO stall_sales (listing_id, seller_id, buyer_id, kind, goods_id, qty, unit_price, tax, created_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`, [row.id, row.seller_id, player.id, row.kind, row.goods_id, qty, row.unit_price, tax, now])
+      ;(character.whispers ??= []).push({ playerId: row.seller_id, event: { event: 'STALL_SOLD', data: { kind: row.kind, goodsId: row.goods_id, qty, silver: spent - tax } } })
+      return { result: { action, kind: row.kind, goodsId: row.goods_id, qty, spent }, changed: true }
+    }, { skipSettleStalls: isPlayerBuy })
+  })
 
   app.post('/api/v1/alchemy/forage', (request) => respond(request, async (character, now) => {
     const { player } = character
@@ -2920,7 +3112,7 @@ export function registerGame(app: FastifyInstance, rooms: ReturnType<typeof regi
       const now = await serverTime(client)
       const { rows } = await client.query<{ id: string; nickname: string; expiresAt: string; sectId: string | null; mapId: string }>(`
         SELECT id, nickname, profile->>'bountyUntil' AS "expiresAt", profile->'betrayedSectIds'->>-1 AS "sectId", profile->>'currentMapId' AS "mapId"
-        FROM players WHERE id <> $1 AND (profile->>'bountyUntil')::bigint > $2
+        FROM players WHERE id <> $1 AND (profile->>'bountyUntil') IS NOT NULL AND (profile->>'bountyUntil')::bigint > $2
         ORDER BY (profile->>'bountyUntil')::bigint, id`, [player.id, now])
       return { entries: rows.map(({ id, nickname, expiresAt, sectId, mapId }) => {
         const expires = Number(expiresAt)
@@ -3141,7 +3333,7 @@ export function registerGame(app: FastifyInstance, rooms: ReturnType<typeof regi
     return { result: { mirrorAt: now }, changed: false }
   }))
 
-  app.post('/api/v1/raid/start', async (request) => {
+  app.post('/api/v1/raid/start', { config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (request) => {
     const { teamId, revision, raidId: wanted, mirrorIds } = objectBody(request.body)
     const borrowing = mirrorIds !== undefined
     let finish: (() => void) | undefined
@@ -3180,30 +3372,42 @@ export function registerGame(app: FastifyInstance, rooms: ReturnType<typeof regi
         const clears = config.clearField
         const battle = simulateCoopRaid(raidId, randomUUID(), lineup, undefined, battleEnvironmentAt(config.mapId, new Date(now)))
         const won = battle.winner === 'ALLY'
+        const rewardDay = huashanDay(now)
+        const rewardEligible = new Map<string, boolean>()
         if (won) {
-          // 镜像主人记助战真气，每天最多三次，下次收功时到账
-          const day = innVisitDay(now)
-          for (const id of lenders) {
-            await client.query(`UPDATE raid_mirrors SET lend_day = $2, lends_today = CASE WHEN lend_day = $2 THEN lends_today + 1 ELSE 1 END,
-              lends = lends + 1, lend_qi = lend_qi + $3 WHERE player_id = $1 AND (lend_day <> $2 OR lends_today < $4)`,
-            [id, day, raidLendQi(config.rewardQi), RAID_LEND.dailyCap])
+          for (const member of party) {
+            const count = await dailyActivityCount(client, member.player.id, 'raid_reward', rewardDay)
+            rewardEligible.set(member.player.id, count < RAID_DAILY_REWARD_CAP)
           }
         }
-        const lootRecipients = new Set<string>()
+        // 按 player_id 升序统一加锁更新 raid_mirrors，消除借镜像并发 AB-BA 死锁
+        const partyById = new Map(party.map((member) => [member.player.id, member]))
+        const mirrorOrder = [...new Set([...partyById.keys(), ...lenders])].sort()
+        const lendDay = innVisitDay(now)
+        const leaderCanClaim = rewardEligible.get(leader.player.id) === true
+        for (const id of mirrorOrder) {
+          const member = partyById.get(id)
+          if (member) {
+            await saveRaidMirror(client, member, now)
+          } else if (won && leaderCanClaim) {
+            // 镜像主人记助战真气，每天最多三次，下次收功时到账
+            await client.query(`UPDATE raid_mirrors SET lend_day = $2, lends_today = CASE WHEN lend_day = $2 THEN lends_today + 1 ELSE 1 END,
+              lends = lends + 1, lend_qi = lend_qi + $3 WHERE player_id = $1 AND (lend_day <> $2 OR lends_today < $4)`,
+            [id, lendDay, raidLendQi(config.rewardQi), RAID_LEND.dailyCap])
+          }
+        }
+        const changedMembers = new Set<string>()
         for (const member of party) {
           const { player } = member
-          // 打过副本即登记（或刷新）自己的结义镜像
-          await saveRaidMirror(client, member, now)
           const unit = battle.units.find((entry) => entry.id === player.id && entry.isPlayer)
-          if (unit) {
-            const gainedLoot = creditBattleEffectLoot(player, battle, unit.slot)
-            if (spendBattleMedicines(player, battle, unit.slot) || gainedLoot) lootRecipients.add(player.id)
-          }
-          if (!won) {
+          if (unit && spendBattleMedicines(player, battle, unit.slot)) changedMembers.add(player.id)
+          if (!won || !rewardEligible.get(player.id)) {
             reports.set(player.id, battle)
             continue
           }
 
+          await incrementDailyActivity(client, player.id, 'raid_reward', rewardDay)
+          if (unit) creditBattleEffectLoot(player, battle, unit.slot)
           const relic = config.relics[member[clears]]
           const bonus = member[clears] === 0 ? config.firstClearBonus : undefined
           member[clears]++
@@ -3214,12 +3418,13 @@ export function registerGame(app: FastifyInstance, rooms: ReturnType<typeof regi
           const granted = relic && (await grantItems(client, member, [relic.id])).length > 0
           const items = granted ? [{ id: relic.id, name: relic.name, tier: relic.tier }] : []
           const ingot = await grantIngotOnce(client, member, INGOT.raidWeekly, 'raid', `raid:${sectContestWeek(now)}`)
+          changedMembers.add(player.id)
           reports.set(player.id, { ...battle, rewards: { qiExp, silver, items, ...(ingot ? { ingot } : {}) } })
         }
         return {
           result: reports.get(leader.player.id)!,
-          changed: won || lootRecipients.has(leader.player.id),
-          related: party.slice(1).filter(({ player }) => won || lootRecipients.has(player.id)),
+          changed: changedMembers.has(leader.player.id),
+          related: party.slice(1).filter(({ player }) => changedMembers.has(player.id)),
         }
       })
       for (const updated of updates) rooms.publish(updated)
@@ -3265,6 +3470,10 @@ export function registerGame(app: FastifyInstance, rooms: ReturnType<typeof regi
 
     const skill = SKILLS[skillId]
     const { player } = character
+    const cap = getSkillMasteryCap(skill.tier, player.level)
+    if (mastery >= cap) {
+      throw new GameError(409, 'SKILL_MASTERY_CAP', `当前等级该武功最高可参悟至第 ${cap} 重，提升等级后可继续突破`)
+    }
     const loadout = activeLoadout(character)
     const cost = skillUpgradeCost(skill, mastery, effectiveMartialStats(player, loadout).intStat, loadout.accId)
     const { count: spentFragments, spentQi } = skillFragmentDiscount(skill, cost, useFragments ? player.skillFragments?.[skillId] ?? 0 : 0)
@@ -3329,6 +3538,7 @@ export function registerGame(app: FastifyInstance, rooms: ReturnType<typeof regi
 
     const firstClear = !rewardedChapters.includes(chapter.id)
     if (firstClear) {
+      creditBattleEffectLoot(player, report)
       rewardedChapters.push(chapter.id)
       player.maxChapterId = Math.max(player.maxChapterId, chapter.id + 1)
       const { rewards, narration } = await grantStoryReward(client, character, {
@@ -3393,6 +3603,7 @@ export function registerGame(app: FastifyInstance, rooms: ReturnType<typeof regi
       report = battle.report
       addAdventureObjective(report, adventure, encounter)
       if (report.winner !== 'ALLY') return { result: { choice, firstPick: false, report }, changed: battle.changed }
+      creditBattleEffectLoot(player, report)
     }
 
     const reward = typeof option.reward === 'function' ? option.reward(ctx) : option.reward
@@ -3460,6 +3671,7 @@ export function registerGame(app: FastifyInstance, rooms: ReturnType<typeof regi
       const name = COMPANIONS[id].name
       const { report, changed } = storyBattle(character, now, `故人重逢 · ${name}`, encounter, battleRetreatRequested(request.body), quest.mapId)
       if (report.winner !== 'ALLY') return { result: { action, report }, changed }
+      creditBattleEffectLoot(player, report)
 
       const { rewards, narration } = await grantStoryReward(client, character, {
         tag: '故人重逢', tone: 'gold', text: quest.outro, ...encounterRewards,
@@ -3574,12 +3786,11 @@ export function registerGame(app: FastifyInstance, rooms: ReturnType<typeof regi
       ? { qiExp: rewardQi, silver: rewardSilver, items: rewardDrops, ...(recruits.length ? { companions: recruits } : {}) }
       : undefined, answer, battleRetreatRequested(request.body))
     report.battleId = randomUUID()
-    const gainedLoot = creditBattleEffectLoot(player, report)
     const usedMedicine = spendBattleMedicines(player, report)
 
     const patrol = patrolStatus(character)
     if (report.winner !== 'ALLY') {
-      return { result: { report, firstClear: false, unlockedStageId: null, drops: [], patrol }, changed: gainedLoot || usedMedicine }
+      return { result: { report, firstClear: false, unlockedStageId: null, drops: [], patrol }, changed: usedMedicine }
     }
     if (skillDrop) {
       await client.query('INSERT INTO player_skills VALUES ($1, $2, 1) ON CONFLICT DO NOTHING', [player.id, skillDrop.id])
@@ -3599,9 +3810,10 @@ export function registerGame(app: FastifyInstance, rooms: ReturnType<typeof regi
     }
     const champion = await awardChapterOneTitle(player, stage.id, report, client)
     if (!firstClear) {
-      return { result: { report, firstClear: false, unlockedStageId: null, drops: rewardDrops, patrol }, changed: champion || gainedLoot || usedMedicine || !!skillDrop || drops.length > 0 || recruits.length > 0 }
+      return { result: { report, firstClear: false, unlockedStageId: null, drops: rewardDrops, patrol }, changed: champion || usedMedicine || !!skillDrop || drops.length > 0 || recruits.length > 0 }
     }
 
+    creditBattleEffectLoot(player, report)
     player.qiExp += rewardQi
     player.silver += report.rewards?.silver ?? rewardSilver
     const renown = trialFirstClearKarma(stage)
@@ -3639,9 +3851,9 @@ export function registerGame(app: FastifyInstance, rooms: ReturnType<typeof regi
 
     const report = trialBattle(character, stage, now, undefined, trialAnswer(stage, request.body), battleRetreatRequested(request.body))
     report.battleId = randomUUID()
-    const gainedLoot = creditBattleEffectLoot(character.player, report)
     const usedMedicine = spendBattleMedicines(character.player, report)
-    if (report.winner !== 'ALLY') return { result: { report, drop: null, replayHours }, changed: gainedLoot || usedMedicine }
+    if (report.winner !== 'ALLY') return { result: { report, drop: null, replayHours }, changed: usedMedicine }
+    creditBattleEffectLoot(character.player, report)
 
     const drop = await awardTrialDrop(character, stage, rollTrialDrop(stage, 'REPLAY')!, now, client)
     await awardChapterOneTitle(character.player, stage.id, report, client)

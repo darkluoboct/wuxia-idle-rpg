@@ -10,7 +10,7 @@ import type { PlayerDTO } from '../../shared/protocol.ts'
 import { registerAdminOps } from './adminOps.ts'
 import { hashPassword, hashToken, newToken, verifyPassword } from './auth.ts'
 import { db, serverTime, transaction } from './db.ts'
-import { GameError, objectBody } from './http.ts'
+import { GameError, objectBody, requestFingerprint, UUID } from './http.ts'
 import type { registerRooms } from './rooms.ts'
 
 /**
@@ -21,7 +21,6 @@ const COOKIE = 'wuxia_admin'
 const SESSION_SECONDS = 12 * 60 * 60
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
-const UUID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i
 
 type Admin = AdminMeDTO
 type Rooms = ReturnType<typeof registerRooms>
@@ -92,6 +91,46 @@ export function registerAdmin(app: FastifyInstance, rooms: Rooms, secure: boolea
       [admin.id, admin.login, action, target, detail, now])
   }
 
+  /** 可选 Idempotency-Key 幂等执行：携带 UUID 请求头时防重复发送邮件/调资产/建活动 */
+  async function idempotent<T>(
+    request: FastifyRequest,
+    admin: Admin,
+    run: (client: PoolClient) => Promise<{ result: T; after?: () => void | Promise<void> }>,
+  ): Promise<T> {
+    const rawKey = request.headers['idempotency-key']
+    const key = typeof rawKey === 'string' ? rawKey.trim().toLowerCase() : undefined
+    if (rawKey !== undefined && (!key || !UUID.test(key))) {
+      throw new GameError(400, 'INVALID_REQUEST_KEY', '请使用合法的幂等请求标识（UUID）')
+    }
+    const fingerprint = key ? requestFingerprint(request.method, request.url, request.body) : null
+    let after: (() => void | Promise<void>) | undefined
+    const value = await transaction(async (client) => {
+      after = undefined
+      if (key) {
+        await client.query('SELECT id FROM admin_accounts WHERE id = $1 FOR UPDATE', [admin.id])
+        const { rows: [receipt] } = await client.query<{ fingerprint: string; result: T }>(
+          'SELECT fingerprint, result FROM admin_actions WHERE admin_id = $1 AND request_id = $2',
+          [admin.id, key])
+        if (receipt) {
+          if (receipt.fingerprint !== fingerprint) {
+            throw new GameError(409, 'REQUEST_KEY_REUSED', '这个请求标识已用于别的后台操作')
+          }
+          return receipt.result
+        }
+      }
+      const outcome = await run(client)
+      after = outcome.after
+      if (key) {
+        await client.query(
+          'INSERT INTO admin_actions (admin_id, request_id, fingerprint, result) VALUES ($1, $2, $3, $4::jsonb)',
+          [admin.id, key, fingerprint, JSON.stringify(outcome.result)])
+      }
+      return outcome.result
+    })
+    if (after) await after()
+    return value
+  }
+
   /** 踢下线：删掉玩家账号的全部会话，断开在线连接 */
   async function endPlayerSessions(client: PoolClient, accountId: string) {
     const { rows } = await client.query<{ token_hash: string }>('DELETE FROM sessions WHERE account_id = $1 RETURNING token_hash', [accountId])
@@ -105,6 +144,10 @@ export function registerAdmin(app: FastifyInstance, rooms: Rooms, secure: boolea
     const { rows: [row] } = await db.query<{ id: string; password_hash: string; role: AdminRole; disabled: boolean }>(
       'SELECT id, password_hash, role, disabled FROM admin_accounts WHERE login_name = $1', [login])
     if (typeof password !== 'string' || !(await verifyPassword(password, row?.password_hash)) || row.disabled) {
+      const reason = !row ? 'not_found' : row.disabled ? 'disabled' : 'bad_password'
+      await db.query(
+        'INSERT INTO admin_audit (admin_id, admin_login, action, target, detail, created_at) VALUES ($1, $2, $3, $4, $5, $6)',
+        [row?.id ?? null, login.slice(0, 64) || '(empty)', 'loginFailed', null, { ip: request.ip, reason }, Date.now()])
       throw new GameError(401, 'BAD_ADMIN_CREDENTIALS', '后台账号或密码不对，或已停用')
     }
     const token = newToken()
@@ -124,7 +167,7 @@ export function registerAdmin(app: FastifyInstance, rooms: Rooms, secure: boolea
   })
 
   app.get('/api/admin/me', (request) => requireAdmin(request, 'view'))
-  registerAdminOps(app, rooms, { requireAdmin, audit, text })
+  registerAdminOps(app, rooms, { requireAdmin, audit, text, idempotent })
 
   // ==================== 总览 ====================
   app.get('/api/admin/dashboard', async (request): Promise<AdminDashboardDTO> => {
@@ -291,7 +334,7 @@ export function registerAdmin(app: FastifyInstance, rooms: Rooms, secure: boolea
     const playerId = body.playerId ?? null
     if (playerId !== null && (typeof playerId !== 'string' || !UUID.test(playerId))) throw new GameError(404, 'PLAYER_NOT_FOUND', '找不到这位侠客')
     const existingOnly = body.existingOnly === true
-    const mail = await transaction(async (client) => {
+    return idempotent(request, admin, async (client) => {
       const now = await serverTime(client)
       const target = playerId ? await findPlayer(client, playerId) : null
       const id = randomUUID()
@@ -299,12 +342,16 @@ export function registerAdmin(app: FastifyInstance, rooms: Rooms, secure: boolea
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`, [id, title, content, attachments, target?.id ?? null, existingOnly, admin.id, now, now + days * DAY])
       await audit(client, admin, 'mail', target ? `${target.nickname}（${target.id}）` : '全服',
         { mailId: id, title, attachments, ...(existingOnly ? { existingOnly } : {}) }, now)
-      return { id, targetId: target?.id ?? null }
+      const targetId = target?.id ?? null
+      return {
+        result: { id },
+        after: () => {
+          const event = { event: 'MAIL_NEW' as const, data: { title } }
+          if (targetId) rooms.sendToPlayer(targetId, event)
+          else rooms.announce(event)
+        },
+      }
     })
-    const event = { event: 'MAIL_NEW' as const, data: { title } }
-    if (mail.targetId) rooms.sendToPlayer(mail.targetId, event)
-    else rooms.announce(event)
-    return { id: mail.id }
   })
 
   app.post<{ Params: { id: string } }>('/api/admin/mails/:id/revoke', async (request) => {
@@ -335,7 +382,7 @@ export function registerAdmin(app: FastifyInstance, rooms: Rooms, secure: boolea
     const admin = await requireAdmin(request, 'announce')
     const body = objectBody(request.body)
     const content = text(body.content, '公告', 120)
-    const created = await transaction(async (client) => {
+    return idempotent(request, admin, async (client) => {
       const now = await serverTime(client)
       const startsAt = body.startsAt === undefined || body.startsAt === null ? now : body.startsAt
       const endsAt = body.endsAt
@@ -347,11 +394,12 @@ export function registerAdmin(app: FastifyInstance, rooms: Rooms, secure: boolea
       await client.query('INSERT INTO announcements (id, content, starts_at, ends_at, created_by, created_at) VALUES ($1, $2, $3, $4, $5, $6)',
         [id, content, startsAt, endsAt, admin.id, now])
       await audit(client, admin, 'announce', null, { announcementId: id, content, startsAt, endsAt }, now)
-      return { id, content, startsAt, endsAt, live: startsAt <= now }
+      const announcement = { id, content, startsAt, endsAt }
+      return {
+        result: { id },
+        after: startsAt <= now ? () => rooms.announce({ event: 'ANNOUNCEMENT', data: announcement }) : undefined,
+      }
     })
-    const { live, ...announcement } = created
-    if (live) rooms.announce({ event: 'ANNOUNCEMENT', data: announcement })
-    return { id: created.id }
   })
 
   app.post<{ Params: { id: string } }>('/api/admin/announcements/:id/revoke', async (request) => {
