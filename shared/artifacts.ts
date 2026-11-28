@@ -98,9 +98,17 @@ export function honorArtifactHolder(player: Pick<PlayerDTO, 'artifactHonors'>) {
   if (!player.artifactHonors?.includes(DAGOU_STAFF.itemId)) player.artifactHonors = [...(player.artifactHonors ?? []), DAGOU_STAFF.itemId]
 }
 
-/** 失棒：从所有配装里摘下；守过擂的按届数补偿百炼玄铁。叛出丐帮被收回的不补偿。返回补偿的玄铁数 */
+/** 失棒：从所有配装（含主角武器/特技槽及伙伴武器槽）里摘下；守过擂的按届数补偿百炼玄铁。叛出丐帮被收回的不补偿。返回补偿的玄铁数 */
 export function surrenderArtifact(player: PlayerDTO, presets: Iterable<LoadoutPresetDTO>, heldSince: number, now: number, compensate = true) {
-  for (const preset of presets) if (preset.weaponId === DAGOU_STAFF.itemId) preset.weaponId = null
+  for (const preset of presets) {
+    if (preset.weaponId === DAGOU_STAFF.itemId) preset.weaponId = null
+    if (preset.gearSkillId === DAGOU_STAFF.itemId) preset.gearSkillId = null
+    if (preset.companionWeapons) {
+      for (const [companionId, weaponId] of Object.entries(preset.companionWeapons)) {
+        if (weaponId === DAGOU_STAFF.itemId) delete preset.companionWeapons[companionId]
+      }
+    }
+  }
   const iron = compensate ? Math.min(DAGOU_STAFF.ironCap, DAGOU_STAFF.ironPerDefense * defendedArenas(heldSince, now)) : 0
   if (iron) forgeMaterials(player, iron, 0)
   return iron

@@ -20,8 +20,8 @@ describe('重阳宫三人副本', () => {
     return { player: { ...player, id, nickname: id, level: 28, stats: { ...player.stats, agi, str, con: 250 } }, loadout, learnedSkills: {} }
   }
 
-  function run(rightAgi = 43, leftStr = 40) {
-    return simulateCoopRaid('chongyang', 'chongyang', [fighter('队长', 10), fighter('左翼', 0, leftStr), fighter('右翼', rightAgi)], () => 0.99, {})
+  function run(rightAgi = 43, leftStr = 40, combatRng: () => number = () => 0.35) {
+    return simulateCoopRaid('chongyang', 'chongyang', [fighter('队长', 10), fighter('左翼', 0, leftStr), fighter('右翼', rightAgi)], () => 0.99, {}, combatRng)
   }
 
   function allyCasts(report: BattleReportDTO, round: number) {
@@ -437,12 +437,16 @@ describe('双方配装的切磋与劫镖', () => {
   it('华山太极招架并反弹刚猛来袭实扣的四成，九阳只结算一次近战反伤', () => {
     const attacker = fighter('攻', { stance: 'FIERCE' }, { agi: 40, con: 200 })
     const defender = fighter('守', { stance: 'TAICHI' }, { con: 200 })
-    const report = duel([attacker, defender], { huashan: true })
+    const parryRoll = () => {
+      const seq = [0.99, 0.2, 0.99]
+      return () => seq.shift() ?? 0.99
+    }
+    const report = duel([attacker, defender], { huashan: true, rng: parryRoll() })
     const blow = cast(report, 'ALLY_MAIN')
     expect(blow.hitResult).toBe('PARRY')
     expect(effectEvents(report, 'huashan_taichi')).toContainEqual(expect.objectContaining({ round: 1, actorSlot: 'ENEMY_MAIN',
       targetSlot: 'ALLY_MAIN', hpDelta: Math.round(blow.hpDelta! * 0.4) }))
-    const jiuyang = duel([attacker, { ...defender, loadout: { ...defender.loadout, innerSkillId: 'jiuyang_shengong' } }], { huashan: true })
+    const jiuyang = duel([attacker, { ...defender, loadout: { ...defender.loadout, innerSkillId: 'jiuyang_shengong' } }], { huashan: true, rng: parryRoll() })
     expect(effectEvents(jiuyang, 'huashan_taichi').some((event) => event.targetSlot === 'ALLY_MAIN')).toBe(false)
     expect(effectEvents(jiuyang, 'jiuyang_shengong').some((event) => event.targetSlot === 'ALLY_MAIN' && (event.hpDelta ?? 0) < 0)).toBe(true)
   })
@@ -493,7 +497,7 @@ describe('少室山三渡出招', () => {
   const member = (id: string, patch: Partial<LoadoutPresetDTO> = {}, con = 450, agi = 0) => ({
     player: { ...player, id, stats: { ...player.stats, con, agi } }, loadout: { ...loadout, ...patch }, learnedSkills: {},
   })
-  const run = (lineup: Parameters<typeof simulateShaoshiRaid>[1]) => simulateShaoshiRaid('shaoshi-three-monks', lineup, () => 0.99, {})
+  const run = (lineup: Parameters<typeof simulateShaoshiRaid>[1]) => simulateShaoshiRaid('shaoshi-three-monks', lineup, () => 0.99, {}, () => 0.99)
   const front = SHAOSHI_RAID.guards[0].combat.rageMove.id
   const rear = SHAOSHI_RAID.guards[1].combat.rageMove.id
   const wave = SHAOSHI_RAID.boss.combat.charge.name

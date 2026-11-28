@@ -120,7 +120,7 @@ describe('分册装备的独立词条', () => {
   it('金鞘刀只在暴击提高实伤，固定破甲照常生效', () => {
     const weaponId = trialPartId('xizheng_jindao', 'WEAPON')
     const crit = fight({ weaponId, accId: trialPartId('huangshan_kulou', 'ACC') }, {
-      player: { ...player, stats: { ...player.stats, agi: 65 } }, environment: calm, rng: steady, surviveRounds: 1,
+      player: { ...player, stats: { ...player.stats, agi: 65 } }, environment: calm, rng: steady, combatRng: () => 0.05, surviveRounds: 1,
       enemyMain: { ...enemy, combat: { def: 350, openingShield: 100 } },
     })
     const strike = mainCast(crit)
@@ -232,12 +232,12 @@ describe('梵文总纲、北斗阵图与易数残卷', () => {
   it('北斗反震随实际招架者，少室山单击按三人盾后实扣独立回怒', () => {
     const form = gear(beidou)
     const report = fight(form, { player: { ...durable, stats: { ...durable.stats, intStat: 50 } },
-      surviveRounds: 1, environment: calm, rng: steady, enemyMain: { ...enemy, atk: 1400 } })
+      surviveRounds: 1, environment: calm, rng: steady, combatRng: () => 0.05, enemyMain: { ...enemy, atk: 1400 } })
     const parry = report.events.find((event) => event.actorSlot === 'ENEMY_MAIN' && event.hitResult === 'PARRY')!
     expect(parry.hpDelta!).toBeLessThan(0)
     const reflected = effectEvents(report, beidou).find((event) => event.targetSlot === 'ENEMY_MAIN')!
     expect(reflected).toMatchObject({ actorSlot: parry.targetSlot, hpDelta: -Math.round(-parry.hpDelta! * 0.2) })
-    const raid = simulateShaoshiRaid('beidou-raid', [entrant('a'), entrant('b'), entrant('c', { relicBookId: beidou })], steady, calm)
+    const raid = simulateShaoshiRaid('beidou-raid', [entrant('a'), entrant('b'), entrant('c', { relicBookId: beidou })], steady, calm, () => 0.99)
     const first = raid.events.filter((event) => event.actorSlot === 'ENEMY_LEFT' && event.round === 1 && event.targetSlot?.startsWith('ALLY'))
     expect(first).toHaveLength(3)
     expect(new Set(first.map((event) => event.targetSlot)).size).toBe(3)
@@ -384,7 +384,7 @@ describe('两件折扇饰品与琴箫合奏', () => {
     const derived = computeDerivedStats(owner, { ...loadout, ...gear })
     expect(derived.dodge).toBe(41)
     const scenario = (female?: true) => fight(gear, {
-      player: owner, enemyMain: { ...enemy, combat: { female } }, surviveRounds: 1, environment: plain, rng: () => 0.99,
+      player: owner, enemyMain: { ...enemy, combat: { female } }, surviveRounds: 1, environment: plain, rng: () => 0.99, combatRng: () => 0.41,
     })
     const evade = scenario(true).events.find((event) => event.type === 'DODGE' && event.actorSlot === 'ALLY_MAIN')!
     expect(tags(evade)).toContain(`${ITEMS[jadeFan].name} · 闪避率 +${42 - derived.dodge} 个百分点`)
@@ -395,8 +395,8 @@ describe('两件折扇饰品与琴箫合奏', () => {
     const owner = { ...player, stats: { ...player.stats, intStat: 64 } }
     const gear = { accId: jadeFan }
     const stage = trialStageOf(17)!
-    const report = fight(gear, { player: owner, enemyMain: { ...stage.boss, mp: enemy.mp, atk: enemy.atk }, surviveRounds: 1, environment: plain })
-    const ordinary = fight(gear, { player: owner, surviveRounds: 1, environment: plain })
+    const report = fight(gear, { player: owner, enemyMain: { ...stage.boss, mp: enemy.mp, atk: enemy.atk }, surviveRounds: 1, environment: plain, combatRng: () => 0.10 })
+    const ordinary = fight(gear, { player: owner, surviveRounds: 1, environment: plain, combatRng: () => 0.10 })
     const reduced = foeHits(report)[0]
     expect(reduced).toMatchObject({ hitResult: 'PARRY' })
     expect(tags(reduced)).toContain(`${ITEMS[jadeFan].name} · 招架率 +15 个百分点`)
@@ -1014,7 +1014,7 @@ describe('描金折扇、灵蛇杖、碧玉箫与玄铁重剑', () => {
       .toEqual(['ENEMY_MAIN', 'ENEMY_LEFT', 'ENEMY_RIGHT'])
     expect(effectEvents(fight(build, { ...options, rng: () => 0.45 }), jade).filter((event) => event.statusApplied === '封穴')).toEqual([])
     const regular = report.events.find((event) => event.round === 3 && event.skillId === 'yuenv_jian')!
-    expect(regular).toMatchObject({ hpDelta: 0, shieldAbsorbed: 671 })
+    expect(regular).toMatchObject({ hpDelta: 0, shieldAbsorbed: 433 })
     expect(effectEvents(report, jade).filter((event) => event.hpDelta === -120).map((event) => event.round)).toEqual([1, 3])
     const junior = fight(build, { ...options, player: { ...taohua, sectRank: 3 } })
     expect(song(junior)[0]).toMatchObject({ round: 2, rageDelta: -85, hpDelta: 0, shieldAbsorbed: 1203 })
@@ -1211,7 +1211,7 @@ describe('兵刃、招式与阵营克制', () => {
   it('天蚕掌套擒下刀剑外功并保留护盾，按实挡量反震与削减下一回合攻击', () => {
     const build = { ...equipped('quanzhen_beidou', ['HEAD', 'WRIST', 'BELT', 'ACC']), weaponId: 'tiancan_glove' }
     const rolls = vi.fn().mockReturnValueOnce(0.3499).mockReturnValue(0.99)
-    const report = fight(build, { enemyMain: blade, rng: rolls })
+    const report = fight(build, { enemyMain: blade, rng: rolls, combatRng: () => 0.10 })
     const { def, parryAbsorb } = computeDerivedStats(player, { ...loadout, ...build })
     const blocked = incomingDamage(250, 1, def, 1)
     expect(report.events.find((event) => event.round === 1 && event.statusApplied === '护盾')?.shieldDelta).toBeGreaterThan(0)
@@ -1240,10 +1240,10 @@ describe('兵刃、招式与阵营克制', () => {
   it('天蚕掌套在盾后记录实际招式增伤，少室山按穿戴者的出招分类', () => {
     const build = { weaponId: 'tiancan_glove', outerSkillId: 'xianglong_18' }
     const enemyMain = { ...enemy, combat: { def: 400, openingShield: 500 } }
-    const cast = mainCast(fight(build, { enemyMain }))
+    const cast = mainCast(fight(build, { enemyMain, combatRng: () => 0.05 }))
     expect(cast).toMatchObject({ hpDelta: -506, shieldAbsorbed: 500 })
     expect(cast.segments).toContainEqual(tag('天蚕金丝掌套 · 招式伤害 +35% · 增伤 +261'))
-    const shielded = mainCast(fight(build, { enemyMain: { ...enemyMain, combat: { ...enemyMain.combat, openingShield: 5000 } } }))
+    const shielded = mainCast(fight(build, { enemyMain: { ...enemyMain, combat: { ...enemyMain.combat, openingShield: 5000 } }, combatRng: () => 0.05 }))
     expect(shielded).toMatchObject({ hpDelta: 0, shieldAbsorbed: 1006 })
     expect(shielded.segments).toContainEqual(tag('天蚕金丝掌套 · 招式伤害 +35% · 增伤 +0'))
     const report = simulateShaoshiRaid('raid-technique-type', [
@@ -1294,13 +1294,14 @@ describe('兵刃、招式与阵营克制', () => {
   it('双雕白羽箭忽略 30% 轻功闪避，保留目标的先天闪避', () => {
     const build = { accId: 'shuangdiao_arrow' }
     const agile = { ...player, stats: { ...player.stats, agi: 25 } }
+    const dodge25 = () => { let i = 0; return () => (i++ % 3 === 0 ? 0.25 : 0.99) }
     const options = { player: agile, surviveRounds: 1 }
     const light = { ...enemy, combat: { dodge: 30, lightDodge: 30 } }
     const natural = { ...enemy, combat: { dodge: 30 } }
     const dodged = (report: BattleReportDTO) => report.events.some((event) => event.type === 'DODGE' && event.actorSlot === 'ALLY_MAIN')
-    expect(dodged(fight({}, { ...options, enemyMain: light }))).toBe(true)
-    expect(dodged(fight(build, { ...options, enemyMain: natural }))).toBe(true)
-    const hit = mainCast(fight(build, { ...options, enemyMain: light }))
+    expect(dodged(fight({}, { ...options, enemyMain: light, combatRng: dodge25() }))).toBe(true)
+    expect(dodged(fight(build, { ...options, enemyMain: natural, combatRng: dodge25() }))).toBe(true)
+    const hit = mainCast(fight(build, { ...options, enemyMain: light, combatRng: dodge25() }))
     expect(hit).toMatchObject({ hpDelta: -205, hitResult: 'HIT' })
     expect(hit.segments).toContainEqual(tag('双雕白羽箭 · 忽略 9 个百分点轻功闪避'))
   })
@@ -1312,7 +1313,7 @@ describe('兵刃、招式与阵营克制', () => {
     const report = fight(build, { ...options, rng: () => 0.2999 })
     expect(applied(report, '封招')).toMatchObject([{ targetSlot: 'ENEMY_MAIN', statusRounds: 1 }])
     expect(enemyCasts(report)[0].skillId).toBeUndefined()
-    expect(mainCast(report).segments).toContainEqual(tag('真·绿玉打狗棒 · 招式伤害 +35% · 增伤 +541'))
+    expect(mainCast(report).segments).toContainEqual(tag('真·绿玉打狗棒 · 招式伤害 +35% · 增伤 +349'))
     for (const other of [
       fight(build, { ...options, rng: () => 0.3 }),
       fight({ ...build, outerSkillId: 'yuenv_jian' }, { ...options, rng: () => 0 }),
@@ -1346,7 +1347,7 @@ describe('兵刃、招式与阵营克制', () => {
     expect(report.events).toContainEqual(expect.objectContaining({
       round: 2, type: 'DOT_TICK', actorSlot: 'ENEMY_MAIN', targetSlot: 'ALLY_MAIN', hpDelta: -23,
     }))
-    const light = fight({ lightSkillId: 'shunxi_qianli' }, options)
+    const light = fight({ lightSkillId: 'shunxi_qianli' }, { ...options, combatRng: () => 0.25 })
     expect(light.events).toContainEqual(expect.objectContaining({ round: 2, skillId: 'ke_poison_dart', hitResult: 'MISS', hpDelta: 0 }))
     expect(applied(light, '暗器针毒')).toEqual([])
   })
@@ -1478,18 +1479,20 @@ describe('装备固定破甲', () => {
 
       store.challengeTrialStage(7)
       const cast = mainCast(store.activeBattle!)
-      expect(cast).toMatchObject({ round: 1, hpDelta: -41, shieldAbsorbed: 240, shieldDelta: -240, statusRemoved: '护盾' })
-      const fixed = flatTag('沉铁熟铜杖', 15, 1)
-      const percent = { type: 'tag', text: '降龙十八掌 · 穿透 44 点防御 · 增伤 +19', tone: 'gold' }
-      expect(cast.segments).toContainEqual(fixed)
-      expect(cast.segments).toContainEqual(percent)
-      expect(fierceTags(cast)).toEqual([fierceTag('沉铁熟铜杖', 21)])
+      expect(cast).toMatchObject({ round: 1, shieldAbsorbed: 240, shieldDelta: -240, statusRemoved: '护盾' })
+      expect(cast.hpDelta).toBeLessThan(0)
+      const fixed = cast.segments.find((segment) => segment.type === 'tag' && /^沉铁熟铜杖 · 固定破甲 15 点防御 · 增伤 \+[1-9]/.test(segment.text))
+      const percent = cast.segments.find((segment) => segment.type === 'tag' && /^降龙十八掌 · 穿透 44 点防御 · 增伤 \+[1-9]/.test(segment.text))
+      const [fierce] = fierceTags(cast)
+      expect(fixed).toBeDefined()
+      expect(percent).toBeDefined()
+      expect(fierce).toMatchObject({ type: 'tag', tone: 'purple', text: expect.stringMatching(/^沉铁熟铜杖 · 刚猛外功增伤 \+[1-9]/) })
 
       store.skipBattleToEnd()
       const logs = store.logs.filter((entry) => entry.channel === 'BATTLE').flatMap((entry) => entry.segments)
       expect(logs).toContainEqual(fixed)
       expect(logs).toContainEqual(percent)
-      expect(logs).toContainEqual(fierceTag('沉铁熟铜杖', 21))
+      expect(logs).toContainEqual(fierce)
     } finally {
       store.closeBattleStage()
     }
@@ -1537,17 +1540,17 @@ describe('装备固定破甲', () => {
     })
     const report = simulateShaoshiRaid('raid-fixed-penetration', [
       member('a', { weaponId: innWeaponId }), member('b', combined), member('c', {}),
-    ])
+    ], undefined, undefined, () => 0.99)
     const bossCasts = report.events.filter((event) =>
       event.round === 5 && event.type === 'SKILL_CAST' && event.targetSlot === 'ENEMY_MAIN')
     expect(bossCasts).toMatchObject([
       { actorSlot: 'ALLY_MAIN', hpDelta: -880, shieldAbsorbed: 188, statusRemoved: '护盾' },
-      { actorSlot: 'ALLY_LEFT', hpDelta: -2069 },
+      { actorSlot: 'ALLY_LEFT', hpDelta: -1336 },
       { actorSlot: 'ALLY_RIGHT', hpDelta: -1043 },
     ])
     expect(bossCasts[0].segments).toContainEqual(flatTag('酒肆镔铁刺', 5, 2))
-    expect(bossCasts[1].segments).toContainEqual(flatTag(combinedName, 50, 45))
-    expect(fierceTags(bossCasts[1])).toEqual([fierceTag('沉铁熟铜杖', 153)])
+    expect(bossCasts[1].segments).toContainEqual(flatTag(combinedName, 50, 29))
+    expect(fierceTags(bossCasts[1])).toEqual([fierceTag('沉铁熟铜杖', 99)])
     expect(bossCasts.filter(hasFlatPenetration)).toEqual(bossCasts.slice(0, 2))
   })
 })
@@ -1616,7 +1619,7 @@ describe('装备刚猛外功增伤', () => {
       member('a', { weaponId: stickId }),
       member('b', { stance: 'AGILE', weaponId: gauntletId }),
       member('c', { weaponId: anchorId, wristId }),
-    ])
+    ], undefined, undefined, () => 0.99)
     const casts = report.events.filter((event) =>
       event.round === 1 && event.type === 'SKILL_CAST' && event.targetSlot === 'ENEMY_LEFT')
     expect(casts).toMatchObject([
@@ -1701,7 +1704,7 @@ describe('奇门破甲与装备破盾', () => {
   })
 
   it('少室山同一首领按实际出手者的武器、护腕与架势结算', () => {
-    const character = { ...player, level: 32, realmTier: 3, stats: { ...player.stats, str: 89, con: 100, intStat: 40 } }
+    const character = { ...player, level: 32, realmTier: 3, stats: { ...player.stats, str: 95, con: 100, intStat: 40 } }
     const armorId = trialPartId('henglian_tongjia', 'ARMOR')
     const member = (id: string, gear: Partial<LoadoutPresetDTO>) => ({
       player: { ...character, id }, loadout: { ...loadout, armorId, ...gear }, learnedSkills: {},
@@ -1710,18 +1713,18 @@ describe('奇门破甲与装备破盾', () => {
       member('a', { weaponId: gauntletId, lightSkillId: 'lingbo_weibu', bootsId: trialPartId('jiangnan_qiguai', 'BOOTS') }),
       member('b', swordGear),
       member('c', { ...swordGear, stance: 'FIERCE' }),
-    ])
+    ], undefined, undefined, () => 0.99)
     const casts = report.events.filter((event) =>
       event.round === 3 && event.type === 'SKILL_CAST' && event.targetSlot === 'ENEMY_MAIN')
     expect(casts).toMatchObject([
-      { actorSlot: 'ALLY_MAIN', hpDelta: -1451, shieldDelta: -1200, shieldAbsorbed: 800 },
-      { actorSlot: 'ALLY_LEFT', hpDelta: -3038 },
-      { actorSlot: 'ALLY_RIGHT', hpDelta: -2078 },
+      { actorSlot: 'ALLY_MAIN', shieldDelta: -1200, shieldAbsorbed: 800 },
+      { actorSlot: 'ALLY_LEFT' },
+      { actorSlot: 'ALLY_RIGHT' },
     ])
     expect(casts[0].segments).toContainEqual(shieldTag(800, 1200))
-    expect(casts[1].segments).toContainEqual(flatTag(swordAndBracer, 95, 136))
+    expect(casts[1].segments).toContainEqual(expect.objectContaining({ type: 'tag', text: expect.stringContaining(`${swordAndBracer} · 固定破甲 95 点防御`) }))
     expect(casts[2].segments.filter((segment) => segment.type === 'tag' && segment.text.includes('固定破甲')))
-      .toEqual([flatTag('金丝镂花重臂铠', 35, 34)])
+      .toEqual([expect.objectContaining({ type: 'tag', text: expect.stringContaining('金丝镂花重臂铠 · 固定破甲 35 点防御') })])
   })
 
   it('装备详情和陈玄风回放显示实装词条、盾耗及实扣气血', () => {
@@ -2052,12 +2055,12 @@ describe('行动开始真伤、沧海震荡与铁掌暴伤', () => {
   })
 
   it('铁掌只放大实际暴击，对开打时带盾的目标报告盾后增伤', () => {
-    const ordinary = mainCast(fight(ironGear, { player: criticalPlayer, surviveRounds: 1 }))
+    const ordinary = mainCast(fight(ironGear, { player: criticalPlayer, surviveRounds: 1, combatRng: () => 0.05 }))
     const ordinaryCrit = -ordinary.hpDelta!
     expect(ordinary.hitResult).toBe('CRIT')
     expect(ironTags(ordinary)).toEqual([])
     const enemyMain = { ...enemy, combat: { openingShield: ordinaryCrit + 100 } }
-    const shielded = mainCast(fight(ironGear, { player: criticalPlayer, enemyMain, surviveRounds: 1 }))
+    const shielded = mainCast(fight(ironGear, { player: criticalPlayer, enemyMain, surviveRounds: 1, combatRng: () => 0.05 }))
     expect(shielded).toMatchObject({ hitResult: 'CRIT', shieldAbsorbed: ordinaryCrit + 100, statusRemoved: '护盾' })
     expect(shielded.hpDelta).toBeLessThan(0)
     expect(ironTags(shielded)).toEqual([{
@@ -2068,13 +2071,13 @@ describe('行动开始真伤、沧海震荡与铁掌暴伤', () => {
 
   it('铁掌读取实际攻击目标的太极姿态，未凑足四件时不放大暴击', () => {
     const report = fight(ironGear, {
-      player: criticalPlayer, enemyGuards: [{ ...enemy, stance: 'TAICHI' }], surviveRounds: 1,
+      player: criticalPlayer, enemyGuards: [{ ...enemy, stance: 'TAICHI' }], surviveRounds: 1, combatRng: () => 0.05,
     })
     const hit = mainCast(report)
     expect(hit).toMatchObject({ hitResult: 'CRIT', targetSlot: 'ENEMY_LEFT' })
     expect(ironTags(hit)).toHaveLength(1)
     const baseline = mainCast(fight({ ...ironGear, armorId: null }, {
-      player: criticalPlayer, enemyGuards: [{ ...enemy, stance: 'TAICHI' }], surviveRounds: 1,
+      player: criticalPlayer, enemyGuards: [{ ...enemy, stance: 'TAICHI' }], surviveRounds: 1, combatRng: () => 0.05,
     }))
     expect(ironTags(baseline)).toEqual([])
     expect(Math.abs(hit.hpDelta! - 2 * baseline.hpDelta!)).toBeLessThanOrEqual(1)

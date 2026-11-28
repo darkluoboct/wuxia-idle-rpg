@@ -4,7 +4,7 @@ import { simulateServerBattle } from '@/network/mockEngine'
 import { forgeEquipment, forgeMaterials } from '../../shared/equipmentForge.ts'
 import { backpackCapacity, equipmentItem, ITEMS, LINAN_CITY_MAP, MAPS, PILL_RECIPES, SKILLS } from '../../shared/gameData.ts'
 import { STORY_CHAPTERS } from '../../shared/storyData.ts'
-import { appraiseGhostCurio, canEnterMap, cultivationRates, GHOST_APPRAISAL_SWORD, innVisitDay, karmaAfterEvent, mapTravelMilliseconds, planMapJourney, recipeForPlayer, settlePatrolCaches, SNAKE_FEEDING_RECIPE } from '../../shared/player.ts'
+import { appraiseGhostCurio, canEnterMap, cultivationRates, GHOST_APPRAISAL_SWORD, GHOST_CURIO_DAILY_LIMIT, ghostCurioDayKey, ghostCurioRemaining, innVisitDay, karmaAfterEvent, mapTravelMilliseconds, planMapJourney, recipeForPlayer, settlePatrolCaches, SNAKE_FEEDING_RECIPE } from '../../shared/player.ts'
 import { QUSAN_CACHE_KEY, QUSAN_CACHE_STAGE, skillFragmentDiscount } from '../../shared/skillMastery.ts'
 import {
   advancePatrol, collectTrialDrop, PATROL_BATTLE_MS, PATROL_ELITE_EVERY, PATROL_FIGHT_STEPS, patrolClock, patrolFightSteps, rollPatrolDrops, rollTrialDrop,
@@ -227,25 +227,43 @@ describe('鬼市鉴宝与侠义装备', () => {
   const shoes = trialPartId('huangshan_kulou', 'BOOTS')
   const bronzeMask = trialPartId('huangshan_kulou', 'HEAD')
 
-  it('以实际穿戴累加 35 个百分点避查，命中概率边界时照常扣侠义', () => {
+  it('以实际穿戴累加 35 个百分点避查，命中概率边界时照常扣侠义；每日限 3 次且按北京时间次日重置', () => {
     const store = newStore('NEW')
     const player = store.player
     player.currentSectId = 'quanzhen'
-    player.silver = 1800
+    player.silver = 3000
     player.stats.karma = 50
+    const qiBefore = player.qiExp
     const preset = { ...store.currentLoadout, headId: costume, bootsId: shoes }
     const change = vi.fn((delta: number) => delta)
-    expect(appraiseGhostCurio(player, preset, true, false, daytime, change, () => 0.349)).toMatchObject({ inspection: 'EVADED', evasionPercent: 35, karmaDelta: 0 })
-    expect(appraiseGhostCurio(player, preset, true, false, daytime, change, () => 0.35)).toMatchObject({ inspection: 'CAUGHT', evasionPercent: 35, karmaDelta: -25 })
-    expect(appraiseGhostCurio(player, preset, true, true, daytime, change, () => 0.99)).toMatchObject({ inspection: 'NONE', karmaDelta: 0 })
+    expect(ghostCurioRemaining(player, daytime)).toBe(GHOST_CURIO_DAILY_LIMIT)
+    const r1 = appraiseGhostCurio(player, preset, true, false, daytime, change, () => 0.349)
+    expect(r1).toMatchObject({ inspection: 'EVADED', evasionPercent: 35, karmaDelta: 0, remainingToday: 2, reward: { kind: 'FRAGMENT', qty: 1 } })
+    const r2 = appraiseGhostCurio(player, preset, true, false, daytime, change, () => 0.35)
+    expect(r2).toMatchObject({ inspection: 'CAUGHT', evasionPercent: 35, karmaDelta: -25, remainingToday: 1, reward: { kind: 'FRAGMENT', qty: 1 } })
+    const r3 = appraiseGhostCurio(player, preset, true, true, daytime, change, () => 0.99)
+    expect(r3).toMatchObject({ inspection: 'NONE', karmaDelta: 0, remainingToday: 0, reward: { kind: 'FRAGMENT', qty: 1 } })
     expect(change).toHaveBeenCalledExactlyOnceWith(-25)
-    expect(player.silver).toBe(0)
-    expect(player.battleMedicines?.jiuhua_yulu_wan).toBe(3)
-    expect(appraiseGhostCurio(player, preset, true, false, daytime, change, () => 0.99)).toHaveProperty('error')
+    expect(player.silver).toBe(1200)
+    expect(player.qiExp).toBe(qiBefore)
+    expect(player.battleMedicines?.jiuhua_yulu_wan).toBeUndefined()
+    expect(Object.values(player.skillFragments ?? {}).reduce((sum, n) => sum + n, 0)).toBe(3)
+    expect(player.ghostCurioDay).toBe(ghostCurioDayKey(daytime))
+    expect(player.ghostCurioCount).toBe(3)
+    expect(ghostCurioRemaining(player, daytime)).toBe(0)
+    // 同日第 4 次返回 GHOST_CURIO_LIMIT 且不扣纹银
+    expect(appraiseGhostCurio(player, preset, true, false, daytime, change, () => 0.99)).toMatchObject({ error: expect.any(String), code: 'GHOST_CURIO_LIMIT' })
+    expect(player.silver).toBe(1200)
     expect(player.wearingMask).toBe(true)
+    // 北京时间次日零点重置次数
+    const nextDay = Date.parse('2026-11-14T00:00:00+08:00')
+    expect(ghostCurioRemaining(player, nextDay)).toBe(GHOST_CURIO_DAILY_LIMIT)
+    expect(appraiseGhostCurio(player, preset, true, true, nextDay, change, () => 0.5)).toMatchObject({ spentSilver: 600, remainingToday: 2 })
+    expect(player.ghostCurioDay).toBe('2026-11-14')
+    expect(player.ghostCurioCount).toBe(1)
   })
 
-  it('鬼面按实际侠义事件增减，越过上下限时按实际差额记，鉴出重剑后仍可淘丹', () => {
+  it('鬼面按实际侠义事件增减，越过上下限时按实际差额记，鉴出重剑后不再产出真气与九花丸', () => {
     const store = newStore('NEW')
     store.ownedItemIds.push(bronzeMask)
     store.equipItem(bronzeMask)
@@ -259,8 +277,9 @@ describe('鬼市鉴宝与侠义装备', () => {
     expect(store.ownedItemIds.filter((id) => id === GHOST_APPRAISAL_SWORD)).toHaveLength(1)
     expect(store.player.battleMedicines?.jiuhua_yulu_wan).toBeUndefined()
     store.appraiseGhostCurio(true)
-    expect(store.player.battleMedicines?.jiuhua_yulu_wan).toBe(1)
-    expect(store.player.qiExp - qi).toBe(2200)
+    expect(store.player.battleMedicines?.jiuhua_yulu_wan).toBeUndefined()
+    expect(store.player.qiExp).toBe(qi)
+    expect(Object.values(store.player.skillFragments ?? {}).reduce((sum, n) => sum + n, 0)).toBe(1)
     expect(store.player.silver).toBe(600)
     expect(karmaAfterEvent(0, -25, bronzeMask)).toBe(-28)
     expect(karmaAfterEvent(0, 25, bronzeMask)).toBe(28)

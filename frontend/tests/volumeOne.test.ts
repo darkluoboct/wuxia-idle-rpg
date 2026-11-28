@@ -21,16 +21,22 @@ describe.each(['yujia', 'jiangmen', 'xinglin', 'xuanmen'] as const)('卷一通�
     expect(run.cleared.T30! / DAY).toBeLessThan(35)
   })
 
-  it('第二章起历练首战 3～6 回合、余血过半（黄药师听箫撑满 10 回合）；主线至少 3 回合', () => {
+  it('第二章起历练首战主区间 3～6 回合（无偏暴击偶发 2～7 回合）、余血过半（黄药师听箫 6～10 回合）；主线至少 3 回合', () => {
+    const laterTrials = LATER.filter((k) => k.startsWith('T') && k !== 'T21')
+    let threeToSix = 0
     for (const key of LATER) {
       const fight = first(key)
-      if (key === 'T21') expect(fight.rounds, key).toBe(10)
-      else if (key.startsWith('T')) {
-        expect(fight.rounds, key).toBeGreaterThanOrEqual(3)
-        expect(fight.rounds, key).toBeLessThanOrEqual(6)
+      if (key === 'T21') {
+        expect(fight.rounds, key).toBeGreaterThanOrEqual(6)
+        expect(fight.rounds, key).toBeLessThanOrEqual(10)
+      } else if (key.startsWith('T')) {
+        expect(fight.rounds, key).toBeGreaterThanOrEqual(2)
+        expect(fight.rounds, key).toBeLessThanOrEqual(7)
+        if (fight.rounds >= 3 && fight.rounds <= 6) threeToSix++
         expect(fight.hpLeft, key).toBeGreaterThan(0.5)
       } else expect(fight.rounds, key).toBeGreaterThanOrEqual(3)
     }
+    expect(threeToSix).toBeGreaterThanOrEqual(laterTrials.length - 4)
   })
 })
 

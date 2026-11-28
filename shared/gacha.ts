@@ -2,6 +2,7 @@ import type { CompanionState, GachaDrawDTO, PlayerDTO, TierColor } from './proto
 import { EQUIP_SLOT_META } from './combatMeta.ts'
 import { COMPANIONS, ITEMS, SKILLS } from './gameData.ts'
 import { REUNION_QUESTS } from './reunion.ts'
+import { getSkillMasteryCap, MAX_SKILL_MASTERY } from './skillMastery.ts'
 
 /**
  * 客栈「醉仙楼·结缘」抽卡配置与结算（伙伴专题 §七、§八）。
@@ -23,6 +24,8 @@ export const GACHA_ORANGE_TOP_GRADE_RATE = 25
 export const GACHA_DUP_TOKENS: Partial<Record<TierColor, number>> = { red: 40, orange: 20, purple: 10 }
 /** 重复装备折算纹银 */
 export const GACHA_DUP_SILVER: Record<TierColor, number> = { red: 6000, orange: 3000, purple: 1200, blue: 400, green: 200 }
+/** 重复武学触及当前经脉重数上限时转化的对应武学残页数量 */
+export const GACHA_DUP_SKILL_FRAGMENTS: Record<TierColor, number> = { green: 4, blue: 5, purple: 6, orange: 8, red: 10 }
 
 /** 故人重逢令：固定价格、不随机，仅对错过的剧情送伙伴（紫品及以下）有效 */
 export const REUNION_TICKET_COST = 150
@@ -238,6 +241,7 @@ const SKILL_SLOT_LABEL = { INNER: '内功', OUTER: '外功', LIGHT: '轻功', UL
 
 export interface GachaTarget {
   player: Pick<PlayerDTO, 'silver' | 'qiExp' | 'battleMedicines' | 'goldIngot' | 'gacha'>
+    & Partial<Pick<PlayerDTO, 'level' | 'skillFragments'>>
   companionAffinity: Record<string, CompanionState>
   learnedSkills: Record<string, number>
   ownedItemIds: string[]
@@ -296,13 +300,20 @@ export function applyGachaDraw(t: GachaTarget, d: GachaDrawDTO, changes: GachaCh
         changes.newSkills.push(sk.id)
         return done(`习得${SKILL_SLOT_LABEL[sk.slot]}`, true)
       }
-      if (lv < 10) {
+      const cap = p.level !== undefined ? getSkillMasteryCap(sk.tier, p.level) : MAX_SKILL_MASTERY
+      if (lv < cap) {
         t.learnedSkills[sk.id] = lv + 1
         changes.skills.add(sk.id)
         return done(`已会 → 参悟至第 ${lv + 1} 重`, false)
       }
-      p.silver += GACHA_DUP_SILVER[sk.tier]
-      return done(`已臻圆满 → 纹银 +${GACHA_DUP_SILVER[sk.tier]}`, false)
+      if (lv >= MAX_SKILL_MASTERY) {
+        p.silver += GACHA_DUP_SILVER[sk.tier]
+        return done(`已臻圆满 → 纹银 +${GACHA_DUP_SILVER[sk.tier]}`, false)
+      }
+      const qty = GACHA_DUP_SKILL_FRAGMENTS[sk.tier]
+      const fragments = (p.skillFragments ??= {})
+      fragments[sk.id] = (fragments[sk.id] ?? 0) + qty
+      return done(`已达当前境界上限（第 ${cap} 重）→ 《${sk.name}》残页 ×${qty}`, false)
     }
     case 'ITEM': {
       const it = ITEMS[d.refId!]

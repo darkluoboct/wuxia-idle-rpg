@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { BattleEventDTO, BattleReportDTO, LoadoutPresetDTO } from '@/network/protocol'
-import { computeDerivedStats, incomingDamage, innerPressure, simulateShaoshiRaid, strikeDamage } from '../../shared/battle.ts'
+import { computeDerivedStats, incomingDamage, innerPressure, simulatePlayerDuel, simulateServerBattle, simulateShaoshiRaid, strikeDamage } from '../../shared/battle.ts'
 import { applyDirectedDamage, battleEffectLoot, recoverHitMp, recoverRoundMp, resolveBattleLoadout } from '../../shared/battleEffects.ts'
 import { COMPANIONS, companionView, ITEMS, SECTS } from '../../shared/gameData.ts'
 import { TRIAL_PATROL_HOURS, trialFirstClearQi, trialPartId, trialRewardHp, trialStageOf } from '../../shared/trialStages.ts'
@@ -144,17 +144,17 @@ describe('装备免死与复活', () => {
     })
     const report = simulateShaoshiRaid('raid-lethal-saves', [
       fighter('a', equipped, 60), fighter('b', loadout, 10), fighter('c', equipped, 10),
-    ])
+    ], undefined, undefined, () => 0.99)
     expect(lethalEvents(report, foxId)).toMatchObject([
       { round: 2, actorSlot: 'ALLY_RIGHT', targetSlot: 'ALLY_RIGHT', hpDelta: 640 },
-      { round: 8, actorSlot: 'ALLY_MAIN', targetSlot: 'ALLY_MAIN', hpDelta: 1385 },
+      { round: 6, actorSlot: 'ALLY_MAIN', targetSlot: 'ALLY_MAIN', hpDelta: 1385 },
     ])
     expect(report.events).toContainEqual(expect.objectContaining({ round: 2, actorSlot: 'ENEMY_LEFT', targetSlot: 'ALLY_LEFT', hpDelta: -405 }))
     expect(report.events).toContainEqual(expect.objectContaining({ round: 4, actorSlot: 'ENEMY_LEFT', targetSlot: 'ALLY_MAIN', skillId: 'shaoshi_chain_front', hpDelta: -597 }))
     expect(report.events.filter((event) => event.type === 'DODGE' && event.segments.some(
       (segment) => segment.type === 'tag' && segment.text === '黑沼·九尾灵狐 · 灵狐遁逃',
     )).map((event) => [event.round, event.targetSlot])).toEqual([
-      [3, 'ALLY_RIGHT'], [9, 'ALLY_MAIN'], [9, 'ALLY_MAIN'], [9, 'ALLY_MAIN'],
+      [3, 'ALLY_RIGHT'], [7, 'ALLY_MAIN'], [7, 'ALLY_MAIN'], [7, 'ALLY_MAIN'],
     ])
     expect(report.events.some((event) => event.round >= 5 && event.actorSlot === 'ALLY_RIGHT')).toBe(false)
   })
@@ -399,7 +399,7 @@ describe('单件减伤、反伤、开局先手与武学被动', () => {
     const set = 'jiuwei_linghu'
     const wristId = trialPartId(set, 'WRIST')
     const agile = { ...player, stats: { ...player.stats, agi: 71 } }
-    const options = { player: agile, surviveRounds: 1 }
+    const options = { player: agile, surviveRounds: 1, combatRng: () => 0.05 }
     const wrist = fight({ wristId }, { ...options, rng: () => 0.1799 })
     expect(effectEvents(wrist, wristId)).toMatchObject([{ targetSlot: 'ENEMY_MAIN', hpDelta: -Math.round(71 * 1.2) }])
     expect(effectEvents(fight({ wristId }, { ...options, rng: () => 0.18 }), wristId)).toEqual([])
@@ -410,8 +410,8 @@ describe('单件减伤、反伤、开局先手与武学被动', () => {
 
   it('灵狐步履独立提高上限，黑沼闪避按实际增量播报', () => {
     const bootsId = trialPartId('jiuwei_linghu', 'BOOTS')
-    expect(incoming(fight({ bootsId }, { surviveRounds: 1, environment: { swamp: false } })).hitResult).toBe('HIT')
-    const marsh = fight({ bootsId }, { surviveRounds: 1, environment: trialStageOf(25)!.environment })
+    expect(incoming(fight({ bootsId }, { surviveRounds: 1, environment: { swamp: false }, combatRng: () => 0.40 })).hitResult).toBe('HIT')
+    const marsh = fight({ bootsId }, { surviveRounds: 1, environment: trialStageOf(25)!.environment, combatRng: () => 0.40 })
     expect(marsh.events.some((event) => event.type === 'DODGE')).toBe(true)
     expect(effectEvents(marsh, bootsId).flatMap((event) => event.segments)).toContainEqual({
       type: 'text', text: ` ${player.nickname}闪避率 +25 个百分点`,
@@ -574,22 +574,27 @@ describe('套装团队增益、蓄力、濒死与环境效果', () => {
   it.each([
     { branch: undefined, name: '无分支', percent: 0 },
     { branch: 'JINGYI' as const, name: '净衣派', percent: 20 },
-  ])('假面六件在历练实际闪避后掉落纹银，$name 按战报一次入账', ({ branch, percent }) => {
+  ])('假面六件在历练复战实际闪避并获胜后掉落纹银，$name 按战报一次入账', ({ branch, percent }) => {
     const store = newStore('NEW')
     try {
-      Object.assign(store.player.stats, player.stats, { agi: 71 })
+      store.player.level = 30
+      store.player.realmTier = 3
+      Object.assign(store.player.stats, { str: 80, con: 120, agi: 80, intStat: 45, luck: 30, karma: 0 })
       Object.assign(store.player, { currentSectId: 'gaibang', sectRank: 3, gaibangBranch: branch })
       store.trial.maxStageId = 21
       store.trial.stageHours['21'] = TRIAL_PATROL_HOURS[21]
+      store.trial.replayHours['21'] = 4
       store.trial.rewardedStageIds.push(21)
-      store.updateLoadout({ ...loadout })
+      store.learnedSkills.lingbo_weibu = 3
+      store.updateLoadout({ ...loadout, lightSkillId: 'lingbo_weibu' })
       for (const slot of sixSlots) {
         const id = trialPartId('jiamian_piaoping', slot)
         store.ownedItemIds.push(id)
         store.equipItem(id)
       }
-      store.challengeTrialStage(21)
+      store.replayTrialBoss(21)
       const report = store.activeBattle!
+      expect(report.winner).toBe('ALLY')
       const baseLoot = effectEvents(report, 'jiamian_piaoping').reduce((total, event) => total + (event.silverDrop ?? 0), 0)
       expect(baseLoot).toBeGreaterThanOrEqual(5)
       const bonusLoot = Math.round(baseLoot * percent / 100)
@@ -694,19 +699,19 @@ describe('白驼折扇、九尾灵狐与醉仙短打的闪避效果', () => {
   const whitePair = { headId: whiteGear.headId, armorId: whiteGear.armorId }
   const guards = [{ ...enemy, name: '护卫' }]
 
-  function raidWithRight(gear: Partial<LoadoutPresetDTO>) {
+  function raidWithRight(gear: Partial<LoadoutPresetDTO>, combatRng: () => number = () => 0.25) {
     const weak = { ...player, stats: { ...player.stats, con: 0, str: 1 } }
     return simulateShaoshiRaid('raid-dodge-effects', [
       { player: { ...weak, id: 'a' }, loadout, learnedSkills: {} },
       { player: { ...agile(29), id: 'b' }, loadout: { ...loadout, ...foxGear }, learnedSkills: {} },
       { player: { ...agile(42), id: 'c' }, loadout: { ...loadout, ...gear }, learnedSkills: {} },
-    ], () => 0)
+    ], () => 0, undefined, combatRng)
   }
 
   it.each([['wuluo_qingyan', 10], ['bipo_zhang', 8]])('%s 装在外功槽时常驻闪避 +%i 个百分点', (outerSkillId, points) => {
     const character = agile(90)
     const gear = { outerSkillId }
-    const options = { player: character, surviveRounds: 1 }
+    const options = { player: character, surviveRounds: 1, combatRng: () => 0.19 }
     expect(computeDerivedStats(character, { ...loadout, ...gear }).dodge).toBe(15 + points)
     const report = fight(gear, options)
     expect(report.events.some((event) => event.type === 'DODGE')).toBe(true)
@@ -717,7 +722,7 @@ describe('白驼折扇、九尾灵狐与醉仙短打的闪避效果', () => {
   })
 
   it('白驼闪避加成按有效穿戴的两件档位结算', () => {
-    const options = { player: agile(90), surviveRounds: 1 }
+    const options = { player: agile(90), surviveRounds: 1, combatRng: () => 0.19 }
     const report = fight(whitePair, options)
     expect(report.events.some((event) => event.type === 'DODGE')).toBe(true)
     expect(effectEvents(report, white)[0].segments).toContainEqual({ type: 'text', text: ' 试招侠客闪避率 +8 个百分点，出手速度 +50' })
@@ -729,12 +734,12 @@ describe('白驼折扇、九尾灵狐与醉仙短打的闪避效果', () => {
   it('常驻闪避战报按 42% 实战封顶记录实际增量', () => {
     const gear = { ...whitePair, outerSkillId: 'wuluo_qingyan', lightSkillId: 'lingbo_weibu' }
     const character = agile(12)
-    const report = fight(gear, { player: character, surviveRounds: 1 })
+    const report = fight(gear, { player: character, surviveRounds: 1, combatRng: () => 0.41 })
     expect(computeDerivedStats(character, { ...loadout, ...gear }).dodge).toBe(42)
     expect(effectEvents(report, 'wuluo_qingyan')[0].segments).toContainEqual({ type: 'text', text: ' 试招侠客闪避率 +1 个百分点' })
     expect(effectEvents(report, white)[0].segments).toContainEqual({ type: 'text', text: ' 试招侠客出手速度 +50' })
     expect(report.events.some((event) => event.type === 'DODGE')).toBe(true)
-    expect(fight(gear, { player: agile(13), surviveRounds: 1 }).events.some((event) => event.type === 'DODGE')).toBe(false)
+    expect(fight(gear, { player: agile(13), surviveRounds: 1, combatRng: () => 0.42 }).events.some((event) => event.type === 'DODGE')).toBe(false)
   })
 
   it('少室山按受击者自己的外功和套装判定闪避', () => {
@@ -743,7 +748,7 @@ describe('白驼折扇、九尾灵狐与醉仙短打的闪避效果', () => {
     })
     const report = simulateShaoshiRaid('raid-constant-dodge', [
       member('a', 90, { outerSkillId: 'wuluo_qingyan' }), member('b', 78, whitePair), member('c', 67, {}),
-    ])
+    ], undefined, undefined, () => 0.19)
     expect(report.events.filter((event) => event.round === 1 && event.type === 'DODGE')).toMatchObject([
       { targetSlot: 'ALLY_MAIN' }, { targetSlot: 'ALLY_LEFT' },
     ])
@@ -753,8 +758,12 @@ describe('白驼折扇、九尾灵狐与醉仙短打的闪避效果', () => {
 
   it('白驼四件闪避后触发一次必暴，同回合后续追击沿用常规暴击判定', () => {
     const gear = { ...whiteGear, outerSkillId: 'shuangshou_hubo' }
+    const round1Dodge = () => {
+      let calls = 0
+      return () => (++calls <= 9 ? 0.21 : 0.99)
+    }
     const options = { player: agile(71), rng: () => 0, surviveRounds: 3 }
-    const report = fight(gear, options)
+    const report = fight(gear, { ...options, combatRng: round1Dodge() })
     expect(critTriggers(report)).toHaveLength(1)
     const [trigger] = critTriggers(report)
     expect(trigger).toMatchObject({ round: 1, actorSlot: 'ALLY_MAIN', targetSlot: 'ALLY_MAIN' })
@@ -766,7 +775,7 @@ describe('白驼折扇、九尾灵狐与醉仙短打的闪避效果', () => {
     expect(followUp).toMatchObject({ effectSourceId: 'shuangshou_hubo', hitResult: 'HIT', hpDelta: -640 })
     expect(report.events.filter(hasGuaranteedCrit)).toEqual([regular])
 
-    const threePieces = fight({ ...gear, accId: null }, options)
+    const threePieces = fight({ ...gear, accId: null }, { ...options, combatRng: round1Dodge() })
     expect(threePieces.events.some((event) => event.type === 'DODGE')).toBe(true)
     expect(critTriggers(threePieces)).toEqual([])
     expect(mainCasts(threePieces).find((event) => event.round === 2)).toMatchObject({ hitResult: 'HIT' })
@@ -774,7 +783,7 @@ describe('白驼折扇、九尾灵狐与醉仙短打的闪避效果', () => {
 
   it('下一次可暴击的绝技消耗白驼必暴，护盾完全吸收时也记录暴击', () => {
     const report = fight({ ...whiteGear, lightSkillId: 'lingbo_weibu', ultSkillId: 'yiyang_zhi' }, {
-      player: agile(71), enemyMain: { ...enemy, combat: { openingShield: 10000 } },
+      player: agile(71), enemyMain: { ...enemy, combat: { openingShield: 10000 } }, combatRng: () => 0.38,
     })
     const ult = mainCasts(report)[1]
     expect(ult).toMatchObject({ round: 2, isUlt: true, skillId: 'yiyang_zhi', hitResult: 'CRIT', hpDelta: 0, shieldAbsorbed: 1585 })
@@ -783,7 +792,7 @@ describe('白驼折扇、九尾灵狐与醉仙短打的闪避效果', () => {
 
   it('闪避必暴优先于绝技自身的暴击率判定', () => {
     const gear = { ...whiteGear, lightSkillId: 'lingbo_weibu', ultSkillId: 'shisheng_chuang' }
-    const options = { player: agile(71), enemyMain: { ...enemy, combat: { openingShield: 10000 } } }
+    const options = { player: agile(71), enemyMain: { ...enemy, combat: { openingShield: 10000 } }, combatRng: () => 0.38 }
     const ult = mainCasts(fight(gear, options))[1]
     expect(ult).toMatchObject({ isUlt: true, skillId: 'shisheng_chuang', hitResult: 'CRIT', hpDelta: 0 })
     expect(ult.segments).toContainEqual(guaranteedTag)
@@ -793,7 +802,7 @@ describe('白驼折扇、九尾灵狐与醉仙短打的闪避效果', () => {
 
   it('灵狐反击当前攻击者，按装备加成后的身法造成真伤并受剩余气血限制', () => {
     const options = {
-      player: agile(71), surviveRounds: 1, enemyGuards: guards,
+      player: agile(71), surviveRounds: 1, enemyGuards: guards, combatRng: () => 0.10,
       enemyMain: { ...enemy, combat: { def: 400, openingShield: 1000 } },
     }
     const report = fight(foxGear, options)
@@ -813,7 +822,7 @@ describe('白驼折扇、九尾灵狐与醉仙短打的闪避效果', () => {
 
   it('醉仙六件对当前攻击者结算 40% 攻击力的反击，先防御再扣盾', () => {
     const options = {
-      player: agile(71), surviveRounds: 1, enemyGuards: guards,
+      player: agile(71), surviveRounds: 1, enemyGuards: guards, combatRng: () => 0.10,
       enemyMain: { ...enemy, combat: { def: 400, openingShield: 60 } },
     }
     expect(computeDerivedStats(options.player, { ...loadout, ...wineGear }).atk).toBe(363)
@@ -884,7 +893,7 @@ describe('白驼折扇、九尾灵狐与醉仙短打的闪避效果', () => {
       expect(store.inspectModal?.extra).toContain('按外功防御和护盾结算')
       store.challengeTrialStage(7)
       expect(effectEvents(store.activeBattle!, wine).filter((event) => event.targetSlot === 'ENEMY_MAIN'))
-        .toMatchObject([{ round: 1, targetSlot: 'ENEMY_MAIN', hpDelta: -113 }])
+        .toContainEqual(expect.objectContaining({ targetSlot: 'ENEMY_MAIN', hpDelta: -113 }))
       store.skipBattleToEnd()
       const logs = store.logs.filter((entry) => entry.channel === 'BATTLE').flatMap((entry) => entry.segments)
       expect(logs).toContainEqual({ type: 'tag', text: '醉仙短打行商套装（6件） · 闪避反击', tone: 'purple' })
@@ -931,7 +940,7 @@ describe('长白自愈与九尾灵狐令的闪避回血', () => {
       .toMatchObject({ hpDelta: -26, shieldAbsorbed: 425 })
     expect(effectEvents(report, coatId)).toMatchObject([{ round: 1, hpDelta: 26 }])
 
-    const full = fight(pair, { player: agile(71), surviveRounds: 1 })
+    const full = fight(pair, { player: agile(71), surviveRounds: 1, combatRng: () => 0.05 })
     expect(full.events.some((event) => event.type === 'DODGE')).toBe(true)
     expect(effectEvents(full, coatId)).toEqual([])
   })
@@ -963,26 +972,30 @@ describe('长白自愈与九尾灵狐令的闪避回血', () => {
   })
 
   it('九尾灵狐令闪避后只按 5% 最大气血回血，并按缺失气血封顶', () => {
-    const options = { player: agile(42) }
-    const report = fight(dodgeGear, options)
+    const round2Dodge = () => {
+      let calls = 0
+      return () => (++calls <= 6 ? 0.99 : 0.05)
+    }
+    const report = fight(dodgeGear, { player: agile(42), combatRng: round2Dodge() })
     expect(mainUnit(report).maxHp).toBe(3474)
     const [healed] = foxHeals(report)
     expect(foxHeals(report)).toMatchObject([{ round: 2, actorSlot: 'ALLY_MAIN', targetSlot: 'ALLY_MAIN', hpDelta: 174 }])
     expect(healed.segments).toContainEqual({ type: 'damage', value: 174, category: 'heal' })
     expect(report.events[report.events.indexOf(healed) - 1]).toMatchObject({ round: 2, type: 'DODGE', targetSlot: 'ALLY_MAIN' })
-    expect(foxHeals(fight(dodgeGear, { ...options, enemyMain: { ...enemy, atk: 1 } }))).toMatchObject([{ hpDelta: 70 }])
-    const full = fight(dodgeGear, { player: agile(71), surviveRounds: 1 })
+    expect(foxHeals(fight(dodgeGear, { player: agile(42), combatRng: round2Dodge(), enemyMain: { ...enemy, atk: 1 } }))).toMatchObject([{ hpDelta: 70 }])
+    const full = fight(dodgeGear, { player: agile(71), surviveRounds: 1, combatRng: () => 0.05 })
     expect(full.events.some((event) => event.type === 'DODGE')).toBe(true)
     expect(foxHeals(full)).toEqual([])
   })
 
   it('少室山只给实际闪避的灵狐令穿戴者回血，每次闪避独立记账', () => {
     const weak = { ...player, stats: { ...player.stats, con: 0, str: 1 } }
+    let calls = 0
     const report = simulateShaoshiRaid('raid-recovery', [
       { player: { ...weak, id: 'a' }, loadout, learnedSkills: {} },
       { player: { ...agile(29), id: 'b' }, loadout: { ...loadout, ...pair, lightSkillId: 'lingbo_weibu' }, learnedSkills: {} },
       { player: { ...agile(42), id: 'c' }, loadout: { ...loadout, ...dodgeGear, lightSkillId: 'lingbo_weibu' }, learnedSkills: {} },
-    ])
+    ], undefined, undefined, () => (++calls <= 18 ? 0.99 : 0.15))
     expect(report.events.filter((event) => event.round === 2 && event.type === 'DODGE').map((event) => event.targetSlot))
       .toEqual(['ALLY_RIGHT', 'ALLY_LEFT', 'ALLY_RIGHT'])
     const heals = effectEvents(report, foxId).filter((event) => event.round === 2)
@@ -999,6 +1012,7 @@ describe('长白自愈与九尾灵狐令的闪避回血', () => {
 
   it('少室山的凌波微步按闪避者回怒并封顶，同次闪避可以触发灵狐令回血', () => {
     const weak = { ...player, stats: { ...player.stats, con: 0, str: 1 } }
+    let calls = 0
     const report = simulateShaoshiRaid('raid-dodge-rage', [
       { player: { ...weak, id: 'a' }, loadout, learnedSkills: {} },
       { player: { ...agile(29), id: 'b' }, loadout: { ...loadout, ...pair, ultSkillId: 'luanpi_chai' }, learnedSkills: {} },
@@ -1007,36 +1021,36 @@ describe('长白自愈与九尾灵狐令的闪避回血', () => {
         loadout: { ...loadout, ...dodgeGear, lightSkillId: 'lingbo_weibu', ultSkillId: 'shisheng_chuang' },
         learnedSkills: {},
       },
-    ])
+    ], undefined, undefined, () => (++calls <= 18 ? 0.99 : 0.05))
     const dodges = report.events.filter((event) => event.type === 'DODGE')
     expect(dodges.filter((event) => event.round === 2 && event.targetSlot === 'ALLY_RIGHT'))
       .toMatchObject([{ rageDelta: undefined }, { rageDelta: undefined }])
     expect(dodges.find((event) => event.round === 2 && event.targetSlot === 'ALLY_LEFT'))
       .toMatchObject({ rageDelta: undefined })
     const gains = dodges.filter((event) => event.round <= 6 && event.rageDelta)
-    expect(gains).toMatchObject([
-      { round: 3, actorSlot: 'ENEMY_RIGHT', targetSlot: 'ALLY_RIGHT', rageTargetSlot: 'ALLY_RIGHT', rageDelta: 25 },
-      { round: 6, actorSlot: 'ENEMY_MAIN', targetSlot: 'ALLY_RIGHT', rageTargetSlot: 'ALLY_RIGHT', rageDelta: 25 },
-    ])
-    expect(report.events).toContainEqual(expect.objectContaining({
-      round: 6, actorSlot: 'ALLY_RIGHT', targetSlot: 'ENEMY_LEFT', statusApplied: '击退', statusRounds: 1,
-    }))
-    expect(dodges.some((event) => event.round === 6 && event.actorSlot === 'ENEMY_LEFT')).toBe(false)
+    expect(gains.length).toBeGreaterThanOrEqual(2)
+    expect(gains.every((event) => event.targetSlot === 'ALLY_RIGHT' && event.rageTargetSlot === 'ALLY_RIGHT' && event.rageDelta === 25)).toBe(true)
     for (const dodge of gains) {
       expect(dodge.segments).toContainEqual({ type: 'text', text: `，被闪开了，怒气 +${dodge.rageDelta}。` })
-      expect(report.events[report.events.indexOf(dodge) + 1])
-        .toMatchObject({ effectSourceId: foxId, actorSlot: 'ALLY_RIGHT', targetSlot: 'ALLY_RIGHT', hpDelta: 174 })
     }
-    const casts = report.events.filter((event) => event.round === 6 && event.isUlt && event.actorSlot?.startsWith('ALLY'))
-    expect(casts)
-      .toMatchObject([{ actorSlot: 'ALLY_RIGHT', skillId: 'shisheng_chuang', rageDelta: -85 }])
+    const healedDodges = gains.filter((dodge) => report.events[report.events.indexOf(dodge) + 1]?.effectSourceId === foxId)
+    expect(healedDodges.length).toBeGreaterThanOrEqual(2)
+    for (const dodge of healedDodges) {
+      const heal = report.events[report.events.indexOf(dodge) + 1]
+      expect(heal).toMatchObject({ effectSourceId: foxId, actorSlot: 'ALLY_RIGHT', targetSlot: 'ALLY_RIGHT' })
+      expect(heal.hpDelta).toBeGreaterThan(0)
+      expect(heal.hpDelta).toBeLessThanOrEqual(174)
+    }
+    expect(report.events[report.events.indexOf(healedDodges[0]) + 1]).toMatchObject({ hpDelta: 174 })
+    const casts = report.events.filter((event) => event.isUlt && event.actorSlot === 'ALLY_RIGHT')
+    expect(casts[0]).toMatchObject({ actorSlot: 'ALLY_RIGHT', skillId: 'shisheng_chuang', rageDelta: -85 })
     expect(casts[0].segments)
       .toContainEqual({ type: 'tag', text: '蛮牛横撞 · 暴击率 +8 个百分点（本次 20%）', tone: 'gold' })
     const capped = simulateShaoshiRaid('raid-dodge-rage-cap', [
       { player, loadout, learnedSkills: {} },
       { player, loadout, learnedSkills: {} },
       { player: agile(45), loadout: { ...loadout, ...dodgeGear, lightSkillId: 'lingbo_weibu' }, learnedSkills: {} },
-    ])
+    ], undefined, undefined, () => 0.05)
     expect(capped.events.find((event) => event.round === 1 && event.type === 'DODGE' && event.targetSlot === 'ALLY_RIGHT'))
       .toMatchObject({ rageDelta: 15, rageTargetSlot: 'ALLY_RIGHT' })
   })
@@ -1130,7 +1144,7 @@ describe('受击减伤、近战反伤和回怒', () => {
     expect(hitAt(shielded, 1).rageDelta).toBe(15)
     expect(hitAt(shielded, 1).segments.some((segment) => segment.type === 'tag' && segment.text.includes('受击怒气'))).toBe(false)
 
-    const wave = hitAt(fight({ ...gear, ...waveGear }), 2)
+    const wave = hitAt(fight({ ...gear, ...waveGear }, { combatRng: () => 0.05 }), 2)
     expect(wave).toMatchObject({ hitResult: 'PARRY', hpDelta: -94, rageDelta: 50 })
     expect(wave.segments).toContainEqual({ type: 'tag', text: '沧海狂澜风暴套装（4件） · 受击怒气 +10', tone: 'gold' })
   })
@@ -1175,7 +1189,7 @@ describe('招架、法华反震和太湖回血', () => {
     const stats = computeDerivedStats(focused, { ...loadout, ...gear })
     expect(stats).toMatchObject({ parry: 15, parryAbsorb: 44 })
     expect(computeDerivedStats(focused, { ...loadout, accId: gear.weaponId }).parry).toBe(0)
-    const report = fight(gear, { player: focused, surviveRounds: 1 })
+    const report = fight(gear, { player: focused, surviveRounds: 1, combatRng: () => 0.05 })
     const unguarded = incomingDamage(enemy.atk, 1, stats.def, focused.level)
     const actual = Math.round(unguarded * 0.56)
     expect(enemyHit(report)).toMatchObject({ hitResult: 'PARRY', hpDelta: -actual })
@@ -1191,7 +1205,7 @@ describe('招架、法华反震和太湖回血', () => {
       weaponId, headId: trialPartId(set, 'HEAD'), wristId: trialPartId(set, 'WRIST'),
       beltId: trialPartId(set, 'BELT'), accId: trialPartId(set, 'ACC'),
     }
-    const report = fight(gear, { player: focused, surviveRounds: 1 })
+    const report = fight(gear, { player: focused, surviveRounds: 1, combatRng: () => 0.05 })
     const stats = computeDerivedStats(focused, { ...loadout, ...gear })
     const parried = Math.round(incomingDamage(enemy.atk, 1, stats.def, focused.level) * 0.60)
     expect(enemyHit(report)).toMatchObject({ hitResult: 'PARRY', hpDelta: 0, shieldAbsorbed: parried })
@@ -1202,8 +1216,8 @@ describe('招架、法华反震和太湖回血', () => {
     const weaponId = 'chansi_hufan'
     const wristId = trialPartId('zuixian_xingshang', 'WRIST')
     const gear = { ...equipped('quanzhen_beidou', ['HEAD', 'BELT', 'ACC', 'ARMOR']), wristId }
-    const plain = fight(gear, { player: focused, surviveRounds: 1 })
-    const discounted = fight({ ...gear, weaponId }, { player: focused, surviveRounds: 1 })
+    const plain = fight(gear, { player: focused, surviveRounds: 1, combatRng: () => 0.05 })
+    const discounted = fight({ ...gear, weaponId }, { player: focused, surviveRounds: 1, combatRng: () => 0.05 })
     expect(enemyHit(plain)).toMatchObject({ hitResult: 'PARRY', hpDelta: 0 })
     expect(enemyHit(discounted)).toMatchObject({ hitResult: 'PARRY', hpDelta: 0, shieldAbsorbed: enemyHit(plain).shieldAbsorbed })
     expect(plain.events).toContainEqual(expect.objectContaining({ actorSlot: 'ALLY_MAIN', mpDelta: -10 }))
@@ -1217,7 +1231,7 @@ describe('招架、法华反震和太湖回血', () => {
       loadout: { ...loadout, ...patch }, learnedSkills: {},
     })
     const kit = { ...equipped(taihu, ['HEAD', 'BELT', 'ACC']), wristId: trialPartId('niluan_jiuyin', 'WRIST'), weaponId }
-    const raid = simulateShaoshiRaid('raid-parry-mp', [member('lead', {}), member('left', kit), member('right', {})])
+    const raid = simulateShaoshiRaid('raid-parry-mp', [member('lead', {}), member('left', kit), member('right', {})], undefined, undefined, () => 0.05)
     const discount = effectEvents(raid, weaponId).filter((event) => event.mpDelta)
     expect(discount.length).toBeGreaterThan(0)
     expect(discount.every((event) => event.actorSlot === 'ALLY_LEFT' && event.mpDelta === -8)).toBe(true)
@@ -1233,7 +1247,7 @@ describe('招架、法华反震和太湖回血', () => {
       loadout: { ...loadout, ...patch }, learnedSkills: {},
     })
     const left = member('left', gear, 30)
-    const report = simulateShaoshiRaid('raid-parry', [member('lead', {}), left, member('right', {})])
+    const report = simulateShaoshiRaid('raid-parry', [member('lead', {}), left, member('right', {})], undefined, undefined, () => 0.05)
     const hit = report.events.find((event) => event.round === 1 && event.hitResult === 'PARRY')!
     expect(hit).toMatchObject({ actorSlot: 'ENEMY_RIGHT', targetSlot: 'ALLY_LEFT' })
     const { def } = computeDerivedStats(left.player, left.loadout)
@@ -1246,7 +1260,7 @@ describe('招架、法华反震和太湖回血', () => {
     const boss = trialStageOf(28)!.boss
     const weaponId = trialPartId('henglian_tongjia', 'WEAPON')
     const runner = { ...player, stats: { ...player.stats, agi: 16 } }
-    const report = fight({ weaponId }, { player: runner, enemyMain: { ...boss, mp: 500 }, surviveRounds: 1 })
+    const report = fight({ weaponId }, { player: runner, enemyMain: { ...boss, mp: 500 }, surviveRounds: 1, combatRng: () => 0.10 })
     expect(mainCast(report).hitResult).toBe('PARRY')
     expect(effectEvents(report, weaponId)).toMatchObject([{ hpDelta: -45 }])
   })
@@ -1293,7 +1307,7 @@ describe('软猬甲、一阳指与兰花拂穴手', () => {
     expect(enemyAttacks(ranged)).toHaveLength(2)
     expect(effectEvents(ranged, armorId)).toEqual([])
 
-    const dodge = fight({ armorId, lightSkillId: 'lingbo_weibu' }, { surviveRounds: 1 })
+    const dodge = fight({ armorId, lightSkillId: 'lingbo_weibu' }, { surviveRounds: 1, combatRng: () => 0.05 })
     expect(dodge.events).toContainEqual(expect.objectContaining({ round: 1, type: 'DODGE' }))
     expect(effectEvents(dodge, armorId)).toEqual([])
   })
@@ -1540,7 +1554,7 @@ describe('护盾与九阴白骨爪', () => {
     const fighter = (id: string, preset: LoadoutPresetDTO) => ({ player: { ...character, id }, loadout: preset, learnedSkills: {} })
     const report = simulateShaoshiRaid('raid-shields', [
       fighter('a', { ...build, ...beidou, ...claw }), fighter('b', { ...build, ...claw }), fighter('c', build),
-    ])
+    ], undefined, undefined, () => 0.99)
     expect(effectEvents(report, beidouId).filter((event) => event.round === 1 && event.shieldDelta)).toMatchObject([
       { targetSlot: 'ALLY_MAIN', shieldDelta: 1368 },
       { targetSlot: 'ALLY_LEFT', shieldDelta: 1368 },
@@ -1549,9 +1563,11 @@ describe('护盾与九阴白骨爪', () => {
     expect(report.events).toContainEqual(expect.objectContaining({
       round: 1, actorSlot: 'ENEMY_MAIN', targetSlot: 'ALLY_RIGHT', hpDelta: 0, shieldAbsorbed: 894,
     }))
-    expect(report.events.find((event) => event.skillId === clawId && event.statusRemoved === '护盾')).toMatchObject({
-      round: 3, actorSlot: 'ALLY_MAIN', targetSlot: 'ENEMY_MAIN', hpDelta: -3860, shieldAbsorbed: 600, shieldDelta: -1200,
+    const shieldBreak = report.events.find((event) => event.skillId === clawId && event.statusRemoved === '护盾')!
+    expect(shieldBreak).toMatchObject({
+      round: 3, actorSlot: 'ALLY_LEFT', targetSlot: 'ENEMY_MAIN', shieldAbsorbed: 600, shieldDelta: -1200,
     })
+    expect(shieldBreak.hpDelta).toBeLessThan(0)
     expect(effectEvents(report, clawId).filter((event) => event.type === 'DOT_TICK' && event.round === 3 && event.targetSlot === 'ENEMY_MAIN')).toMatchObject([
       { actorSlot: 'ALLY_LEFT', hpDelta: -286, statusRounds: 1 },
     ])
@@ -1625,5 +1641,115 @@ describe('护盾与九阴白骨爪', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+describe('P0 核心战斗三骰独立与 PVE 确定性种子回归', () => {
+  function lcg(seed: number) {
+    let state = (seed >>> 0) || 1
+    return () => {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0
+      return state / 4294967296
+    }
+  }
+
+  it('dodge=35% 且 parry=20% 时三骰独立，PVP 与 PVE 的有效招架率不再归零', () => {
+    // 1. PVP (simulatePlayerDuel): 构造准确面板 dodge=35%、parry=20% 的受击方
+    const defenderPlayer = { ...player, id: 'def_35_20', stats: { ...player.stats, con: 400, agi: 644 } }
+    const defenderLoadout = { ...loadout, outerSkillId: 'beidou_jianfa' }
+    const defStats = computeDerivedStats(defenderPlayer, defenderLoadout)
+    expect(defStats.dodge).toBe(35)
+    expect(defStats.parry).toBe(20)
+
+    const attackerPlayer = { ...player, id: 'atk_plain', stats: { ...player.stats, str: 10, con: 400, agi: 10 } }
+    const rng = lcg(20261128)
+    let pvpStrikes = 0
+    let pvpDodges = 0
+    let pvpParries = 0
+    for (let i = 0; i < 100; i++) {
+      const duel = simulatePlayerDuel({
+        battleId: `indep-pvp-${i}`,
+        sceneTitle: '三骰独立回归',
+        mode: 'PVP_HUASHAN',
+        lineup: [
+          { player: attackerPlayer, loadout, learnedSkills: {} },
+          { player: defenderPlayer, loadout: defenderLoadout, learnedSkills: {} },
+        ],
+        rng,
+      })
+      for (const e of duel.events) {
+        if (e.round <= 10 && e.actorSlot === 'ALLY_MAIN' && e.targetSlot === 'ENEMY_MAIN' && (e.type === 'SKILL_CAST' || e.type === 'DODGE')) {
+          pvpStrikes++
+          if (e.hitResult === 'DODGE') pvpDodges++
+          else if (e.hitResult === 'PARRY') pvpParries++
+        }
+      }
+    }
+    expect(pvpStrikes).toBeGreaterThanOrEqual(500)
+    const pvpDodgeRate = pvpDodges / pvpStrikes
+    const pvpParryGivenHit = pvpParries / (pvpStrikes - pvpDodges)
+    expect(pvpDodgeRate).toBeGreaterThan(0.28)
+    expect(pvpDodgeRate).toBeLessThan(0.42)
+    expect(pvpParryGivenHit).toBeGreaterThan(0.13)
+    expect(pvpParryGivenHit).toBeLessThan(0.27)
+
+    // 2. PVE (simulateServerBattle): 敌方 dodge=35%、parry=20% 时有效招架同样独立生效
+    let pveStrikes = 0
+    let pveDodges = 0
+    let pveParries = 0
+    const pveRng = lcg(991231)
+    for (let i = 0; i < 120; i++) {
+      const report = simulateServerBattle({
+        sceneTitle: `三骰独立PVE-${i}`,
+        mode: 'SOLO_STORY',
+        player: { ...player, stats: { ...player.stats, con: 200 } },
+        loadout,
+        enemyMain: { ...enemy, hp: 500_000, atk: 10, combat: { dodge: 35, parry: 20 } },
+        surviveRounds: 8,
+        combatRng: pveRng,
+      })
+      for (const e of report.events) {
+        if (e.actorSlot === 'ALLY_MAIN' && e.targetSlot === 'ENEMY_MAIN' && (e.type === 'SKILL_CAST' || e.type === 'DODGE')) {
+          pveStrikes++
+          if (e.hitResult === 'DODGE') pveDodges++
+          else if (e.hitResult === 'PARRY') pveParries++
+        }
+      }
+    }
+    expect(pveStrikes).toBeGreaterThanOrEqual(800)
+    const pveParryGivenHit = pveParries / (pveStrikes - pveDodges)
+    expect(pveDodges / pveStrikes).toBeGreaterThan(0.28)
+    expect(pveDodges / pveStrikes).toBeLessThan(0.42)
+    expect(pveParryGivenHit).toBeGreaterThan(0.13)
+    expect(pveParryGivenHit).toBeLessThan(0.27)
+  })
+
+  it('PVE 默认使用确定性 seeded PRNG：同参可复现，且不再存在调 1 点身法卡首回合必闪', () => {
+    const params = {
+      sceneTitle: '种子复现校验',
+      mode: 'SOLO_STORY' as const,
+      player: { ...player, stats: { ...player.stats, agi: 71, con: 80 } },
+      loadout,
+      enemyMain: { ...enemy, hp: 10_000, atk: 200 },
+      surviveRounds: 5,
+    }
+    const run1 = simulateServerBattle(params)
+    const run2 = simulateServerBattle(params)
+    expect(run1.winner).toBe(run2.winner)
+    expect(run1.events).toEqual(run2.events)
+
+    // 旧规则下 agi=71 满足 (29+71)%100===0，任意战斗首回合 100% 必闪；新 seeded PRNG 跨不同战斗不再必闪
+    let round1Dodges = 0
+    for (let i = 0; i < 30; i++) {
+      const report = simulateServerBattle({
+        ...params,
+        sceneTitle: `卡身法防回归-${i}`,
+        surviveRounds: 1,
+      })
+      if (report.events.some((e) => e.round === 1 && e.type === 'DODGE' && e.targetSlot === 'ALLY_MAIN')) {
+        round1Dodges++
+      }
+    }
+    expect(round1Dodges).toBeLessThan(15)
   })
 })

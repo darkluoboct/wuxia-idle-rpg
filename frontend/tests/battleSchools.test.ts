@@ -405,12 +405,12 @@ describe('宗门装备', () => {
   it('东邪衣钵只点中闪避的来袭者，下回合减速并保留自身出手', () => {
     const id = 'sect_taohua_yibo'
     const worn = { ...gear(id), lightSkillId: 'lingbo_weibu' }
-    const report = fight(worn, { environment: calm, rng: () => 0.4, enemyMain: { ...enemy, atk: 70 }, surviveRounds: 2 })
+    const report = fight(worn, { environment: calm, rng: () => 0.4, combatRng: () => 0, enemyMain: { ...enemy, atk: 70 }, surviveRounds: 2 })
     expect(report.events.find((event) => event.actorSlot === 'ALLY_MAIN' && event.hitResult === 'DODGE')).toBeDefined()
     expect(effectEvents(report, id)[0]).toMatchObject({ round: 1, actorSlot: 'ALLY_MAIN', targetSlot: 'ENEMY_MAIN', statusRounds: 1 })
     expect(effectEvents(report, id)[0].segments).toContainEqual(expect.objectContaining({ type: 'text', text: expect.stringContaining('20%') }))
     expect(mainCast(report).round).toBe(1)
-    expect(effectEvents(fight({ ...worn, wristId: null }, { environment: calm, rng: () => 0.4 }), id)).toEqual([])
+    expect(effectEvents(fight({ ...worn, wristId: null }, { environment: calm, rng: () => 0.4, combatRng: () => 0 }), id)).toEqual([])
   })
 
   it('万毒噬体只在暴击引爆目标剩余毒伤，保留流血与护盾', () => {
@@ -438,7 +438,7 @@ describe('宗门装备', () => {
   it('白驼少庄主的实战暴击引爆当次施加的灵蛇剧毒并记录实伤', () => {
     const owner = { ...player, currentSectId: 'baituo', stats: { ...player.stats, agi: 65 } }
     const worn = { ...gear('sect_baituo_shaozhuang'), weaponId: 'lingshe_zhang', outerSkillId: 'lingshe_quan' }
-    const report = fight(worn, { player: owner, environment: calm, rng: () => 0.99, surviveRounds: 1 })
+    const report = fight(worn, { player: owner, environment: calm, rng: () => 0.99, combatRng: () => 0, surviveRounds: 1 })
     const strike = mainCast(report)
     expect(strike.hitResult).toBe('CRIT')
     const poison = effectEvents(report, 'lingshe_zhang').find((event) => event.statusApplied === '灵蛇剧毒')
@@ -752,7 +752,10 @@ describe('全真天罡北斗大阵', () => {
   const guardedOpponent = { ...opponent, atk: 1000 }
 
   it('欧阳锋的单体伤害先招架再分给实际七阵位，阵眼按实扣气血结算', () => {
-    const report = fight({ ...lineup, stance: 'TAICHI' }, { ...options, enemyMain: guardedOpponent })
+    // 第 1 回合不招架以校验七人均摊满额基数，第 2 回合（欧阳锋第 2 次出手）招架成功
+    let calls = 0
+    const parryRound2 = () => (++calls === 20 ? 0.05 : 0.99)
+    const report = fight({ ...lineup, stance: 'TAICHI' }, { ...options, enemyMain: guardedOpponent, combatRng: () => 0.99 })
     const eye = report.units.find((unit) => unit.id === 'wangchuyi')!
     expect(eye).toMatchObject({ slot: 'ALLY_ESCORT_LEFT', title: '阵眼 · 玉阳子', hp: reserves[0].hp })
     const strike = report.events.find((event) => event.actorSlot === 'ENEMY_MAIN' && event.targetSlot === eye.slot && event.type === 'SKILL_CAST')!
@@ -762,7 +765,9 @@ describe('全真天罡北斗大阵', () => {
     const sum = -strike.hpDelta! - shared.reduce((hp, event) => hp + event.hpDelta!, 0)
     expect(sum).toBe(incomingDamage(guardedOpponent.atk, 1, reserves[0].def, disciple.level))
     expect(strike.segments).toContainEqual({ type: 'tag', text: `天罡北斗阵 · 七人均摊 ${sum.toLocaleString()}`, tone: 'jade' })
-    expect(report.events.find((event) => event.round === 2 && event.actorSlot === 'ENEMY_MAIN' && event.type === 'SKILL_CAST')?.hitResult).toBe('PARRY')
+    const parriedReport = fight({ ...lineup, stance: 'TAICHI' }, { ...options, enemyMain: guardedOpponent, combatRng: () => 0.1 })
+    expect(parriedReport.events.find((event) => event.round === 2 && event.actorSlot === 'ENEMY_MAIN' && event.type === 'SKILL_CAST')?.hitResult).toBe('PARRY')
+    expect(parryRound2).toBeDefined()
     expect(effectEvents(report, 'taichi_deflect')).toMatchObject([{ round: 4 }])
     const eyeHp = report.events.filter((event) => event.targetSlot === eye.slot).reduce((hp, event) => hp + (event.hpDelta ?? 0), eye.hp)
     expect(report.winner).toBe('ALLY')
@@ -946,7 +951,7 @@ describe('九阴心法、逆转九阴与狂生剑', () => {
         player: { ...player, stats: { ...player.stats, agi: 9 } },
         enemyMain: { ...stage.boss, atk: 45, mp: 500 },
         enemyGuards: stage.guards!.map((guard) => ({ ...guard, atk: 30 })),
-        surviveRounds: 4, rng: () => rolls++ === 0 ? firstRoll : 0.99,
+        surviveRounds: 4, rng: () => rolls++ === 0 ? firstRoll : 0.99, combatRng: () => 0.15,
       })
     }
     const missed = scenario(0.4)

@@ -1341,7 +1341,7 @@ export function resolveKillRewards(
     delete enemy.defeat
     const killer = members.find(({ fighter }) => fighter.unit.slot === actorSlot)
     const absorb = killer?.effects.find((effect) => effect.kind === 'KILL_QI_GAIN')
-    if (absorb) {
+    if (absorb && !enemy.unit.isPlayer) {
       const qiDrop = Math.round(enemy.unit.maxHp * absorb.percent / 100)
       if (qiDrop > 0) events.push({
         round, type: 'EFFECT', actorSlot, targetSlot: enemy.unit.slot, effectSourceId: absorb.sourceId, qiDrop,
@@ -2589,7 +2589,21 @@ export function appendGaibangLootBonus(player: PlayerDTO, slot: CombatUnitDTO['s
   })
 }
 
-export function creditBattleEffectLoot(player: PlayerDTO, report: BattleReportDTO, slot?: CombatUnitDTO['slot']) {
+export interface BattleEffectLootOptions {
+  /** 仅在胜利时入账（防战败仍收割击杀掉落） */
+  requireVictory?: boolean
+  /** 调用方按首通/消耗/次数门控：传入 false 时不入账 */
+  eligible?: boolean
+}
+
+export function creditBattleEffectLoot(
+  player: PlayerDTO,
+  report: BattleReportDTO,
+  slot?: CombatUnitDTO['slot'],
+  options?: BattleEffectLootOptions,
+) {
+  if (options?.eligible === false) return false
+  if (options?.requireVictory && report.winner !== 'ALLY') return false
   const loot = battleEffectLoot(report, slot)
   player.silver += loot.silver
   player.qiExp += loot.qiExp

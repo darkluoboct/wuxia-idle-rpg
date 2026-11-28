@@ -10,6 +10,8 @@ import { innVisitDay } from './player.ts'
 export const AUCTION_BID_STEP = 50
 /** 落槌前 5 分钟内有人出价，落槌顺延 5 分钟 */
 export const AUCTION_SOFT_CLOSE_MS = 5 * 60_000
+/** 单场暗拍最大顺延时长：从原定落槌时间起至多顺延 30 分钟（防止无限拖延到子时 23:00） */
+export const AUCTION_MAX_EXTENSION_MS = 30 * 60_000
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
 
@@ -73,43 +75,61 @@ export interface AuctionBidEntry {
   proxy: boolean
 }
 
+export type AuctionBidErrorCode = 'INGOT_INSUFFICIENT'
+
 /**
  * 代出价：出价时填心理价，按心理价全数冻结。有人来压，鬼市按每口 AUCTION_BID_STEP 替领先者跟到心理价为止：
  * 当前价 = 次高心理价再加一口，不超过最高心理价；心理价相同先到者领先。领先者可以加码心理价，当前价不变。
- * charge 是出价人这回要冻结的元宝；refund 是被压过的前一位领先者原数退还的元宝。
+ * charge 是出价人这回实际要冻结的元宝；requiredBalance 是本次出价前必须持有的最低元宝余额（非领先者为 maxPrice，领先者加码为差额）；
+ * refund 是被压过的前一位领先者原数退还的元宝。若传入 bidderBalance 且不足 requiredBalance，直接拦截并返回 INGOT_INSUFFICIENT。
  */
-export function placeAuctionBid(lot: AuctionBidState, bidder: string, maxPrice: number):
-  | { error: string }
-  | { lot: AuctionBidState; charge: number; refund?: { to: string; ingot: number }; entries: AuctionBidEntry[] } {
+export function placeAuctionBid(lot: AuctionBidState, bidder: string, maxPrice: number, bidderBalance?: number):
+  | { error: string; code?: AuctionBidErrorCode }
+  | { lot: AuctionBidState; charge: number; requiredBalance: number; refund?: { to: string; ingot: number }; entries: AuctionBidEntry[] } {
   if (!Number.isInteger(maxPrice)) return { error: '心理价要填整数元宝' }
   if (lot.leader === bidder) {
     const least = lot.leaderMax + AUCTION_BID_STEP
     if (maxPrice < least) return { error: `加码至少要到 ${least} 元宝` }
-    return { lot: { ...lot, leaderMax: maxPrice }, charge: maxPrice - lot.leaderMax, entries: [] }
+    const requiredBalance = Math.max(0, maxPrice - lot.leaderMax)
+    if (bidderBalance !== undefined && bidderBalance < requiredBalance) {
+      return { error: `元宝不足：加码心理价至少需要 ${requiredBalance} 元宝`, code: 'INGOT_INSUFFICIENT' }
+    }
+    return { lot: { ...lot, leaderMax: maxPrice }, charge: requiredBalance, requiredBalance, entries: [] }
   }
   const least = nextAuctionBid(lot)
   if (maxPrice < least) return { error: `心理价至少 ${least} 元宝` }
+  const requiredBalance = maxPrice
+  if (bidderBalance !== undefined && bidderBalance < requiredBalance) {
+    return { error: `元宝不足：出价至少需要持有 ${requiredBalance} 元宝`, code: 'INGOT_INSUFFICIENT' }
+  }
   if (!lot.leader) {
-    return { lot: { price: least, bids: lot.bids + 1, leader: bidder, leaderMax: maxPrice }, charge: maxPrice, entries: [{ bidder, amount: least, proxy: false }] }
+    return {
+      lot: { price: least, bids: lot.bids + 1, leader: bidder, leaderMax: maxPrice },
+      charge: maxPrice, requiredBalance, entries: [{ bidder, amount: least, proxy: false }],
+    }
   }
   if (maxPrice > lot.leaderMax) {
     const price = Math.min(maxPrice, lot.leaderMax + AUCTION_BID_STEP)
     const entries = [...lot.leaderMax > lot.price ? [{ bidder: lot.leader, amount: lot.leaderMax, proxy: true }] : [], { bidder, amount: price, proxy: false }]
     return {
       lot: { price, bids: lot.bids + entries.length, leader: bidder, leaderMax: maxPrice },
-      charge: maxPrice, refund: { to: lot.leader, ingot: lot.leaderMax }, entries,
+      charge: maxPrice, requiredBalance, refund: { to: lot.leader, ingot: lot.leaderMax }, entries,
     }
   }
-  // 没压过：领先者的心理价替他跟上一口
+  // 没压过：领先者的心理价替他跟上一口（出价前已按 requiredBalance 校验财力，仍不冻结元宝）
   const price = Math.min(lot.leaderMax, maxPrice + AUCTION_BID_STEP)
   return {
-    lot: { ...lot, price, bids: lot.bids + 2 }, charge: 0,
+    lot: { ...lot, price, bids: lot.bids + 2 }, charge: 0, requiredBalance,
     entries: [{ bidder, amount: maxPrice, proxy: false }, { bidder: lot.leader, amount: price, proxy: true }],
   }
 }
 
-export function softCloseAt(closesAt: number, now: number) {
-  return closesAt - now < AUCTION_SOFT_CLOSE_MS ? now + AUCTION_SOFT_CLOSE_MS : closesAt
+export function softCloseAt(closesAt: number, now: number, originalClosesAt?: number) {
+  if (closesAt - now >= AUCTION_SOFT_CLOSE_MS) return closesAt
+  const scheduled = auctionWindow(auctionDay(now)).closesAt
+  const baseClose = originalClosesAt ?? (closesAt >= scheduled && closesAt <= scheduled + 2 * HOUR ? scheduled : closesAt)
+  const cap = baseClose + AUCTION_MAX_EXTENSION_MS
+  return Math.max(closesAt, Math.min(now + AUCTION_SOFT_CLOSE_MS, cap))
 }
 
 /**

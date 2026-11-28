@@ -58,14 +58,20 @@ describe('兵器谱 · 君山擂台规矩', () => {
     expect(artifactAttemptsLeft(player, sunday + DAY)).toBe(3)
   })
 
-  it('失棒：所有配装摘下打狗棒；每守住一届补 15 块玄铁、封顶 60，叛帮不补', () => {
+  it('失棒：所有配装（含主角武器/特技槽与伙伴武器槽）摘下打狗棒；每守住一届补 15 块玄铁、封顶 60，叛帮不补', () => {
     const lose = (heldDays: number, compensate = true) => {
       const { player, presets } = createStarterCharacter({ id: 'p', nickname: '试棒客', avatarId: 'hero_sword_male' }, sunday)
       presets[1].weaponId = DAGOU_STAFF.itemId
+      presets[1].gearSkillId = DAGOU_STAFF.itemId
       presets[2].weaponId = DAGOU_STAFF.itemId
+      presets[2].companionWeapons = { hongqigong: DAGOU_STAFF.itemId, huangrong: 'biyu_xiao' }
+      presets[3].companionWeapons = { huangrong: DAGOU_STAFF.itemId }
       const kept = presets[3].weaponId
       const iron = surrenderArtifact(player, Object.values(presets), sunday - DAY, sunday - DAY + heldDays * DAY, compensate)
       expect([presets[1].weaponId, presets[2].weaponId, presets[3].weaponId]).toEqual([null, null, kept])
+      expect(presets[1].gearSkillId).toBeNull()
+      expect(presets[2].companionWeapons).toEqual({ huangrong: 'biyu_xiao' })
+      expect(presets[3].companionWeapons).toEqual({})
       expect(player.equipmentForge?.iron ?? 0).toBe(iron)
       return iron
     }
