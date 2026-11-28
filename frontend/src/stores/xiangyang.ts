@@ -212,7 +212,7 @@ export function useXiangyang({ actions, battle }: {
   function play(report: BattleReportDTO, counted: boolean) {
     if (!IS_MOCK_MODE) startBattlePlayback(report)
     // 本地出战与服务端一样记每日江湖事、结算战斗里用掉的药；演练只看不算
-    else if (counted) startLocalBattle(report)
+    else if (counted) startLocalBattle(report, null, null, undefined, true)
     else startBattlePlayback(report)
   }
 

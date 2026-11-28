@@ -52,6 +52,7 @@ export function useBattlePlayback({ claimNodeFirstClear, onStoryNodeWon, playPen
   let battleOnWin: (() => void) | null = null
   let battleStaging: BattleStaging | undefined
   let localBattle = false
+  let allowLocalEffectLoot = false
   onScopeDispose(() => { if (battleTimer) clearTimeout(battleTimer) })
 
   // ==================== 战斗播放器引擎 ====================
@@ -59,20 +60,34 @@ export function useBattlePlayback({ claimNodeFirstClear, onStoryNodeWon, playPen
     hp: unit.hp, maxHp: unit.maxHp, rage: unit.rage, mp: unit.maxMp, maxMp: unit.maxMp, anim: 'NONE' as const,
   })
   function startBattlePlayback(report: BattleReportDTO, staging?: BattleStaging) {
-    playReport(report, false, null, null, staging)
+    playReport(report, false, null, null, staging, false)
   }
 
-  function startLocalBattle(report: BattleReportDTO, storyNodeId: number | null = null, onWin: (() => void) | null = null, staging?: BattleStaging) {
+  function startLocalBattle(
+    report: BattleReportDTO,
+    storyNodeId: number | null = null,
+    onWin: (() => void) | null = null,
+    staging?: BattleStaging,
+    allowEffectLoot = false,
+  ) {
     // 主线、历练、奇遇出战记一件每日江湖事，与服务端一致
     if (report.mode === 'SOLO_STORY') markDaily('battle')
-    playReport(report, true, storyNodeId, onWin, staging)
+    playReport(report, true, storyNodeId, onWin, staging, allowEffectLoot)
   }
 
-  function playReport(report: BattleReportDTO, local: boolean, storyNodeId: number | null, onWin: (() => void) | null, staging?: BattleStaging) {
+  function playReport(
+    report: BattleReportDTO,
+    local: boolean,
+    storyNodeId: number | null,
+    onWin: (() => void) | null,
+    staging?: BattleStaging,
+    allowEffectLoot = false,
+  ) {
     if (battleTimer) clearTimeout(battleTimer)
     staging?.prepare?.(report)
     battleStaging = staging
     localBattle = local
+    allowLocalEffectLoot = local && allowEffectLoot
     if (localBattle) spendBattleMedicines(player.value, report)
     mobileDrawer.value = 'NONE'
     activeBattle.value = report
@@ -220,7 +235,7 @@ export function useBattlePlayback({ claimNodeFirstClear, onStoryNodeWon, playPen
     const report = activeBattle.value
     const won = report.winner === (report.perspective ?? 'ALLY')
     const duel = report.mode === 'PVP_HUASHAN' || report.mode === 'PVP_AMBUSH'
-    if (localBattle) creditBattleEffectLoot(player.value, report)
+    if (localBattle && won && !report.retreated && allowLocalEffectLoot) creditBattleEffectLoot(player.value, report)
     if (won && report.rewards) {
       if (localBattle) {
         player.value.qiExp += report.rewards.qiExp
@@ -298,6 +313,7 @@ export function useBattlePlayback({ claimNodeFirstClear, onStoryNodeWon, playPen
     activeChapterId = null
     battleOnWin = null
     battleStaging = undefined
+    allowLocalEffectLoot = false
     isBattlePlaying.value = false
     slashBanner.value = null
     floatingPopups.value = {}

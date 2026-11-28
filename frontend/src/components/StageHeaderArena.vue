@@ -57,7 +57,7 @@ function inspectReward(id: string) {
 </script>
 
 <template>
-  <section class="panel battle-arena overflow-hidden">
+  <section class="panel battle-arena theme-midnight overflow-hidden">
     <div v-if="store.activeBattle" class="relative flex min-h-full flex-col justify-between">
       <SceneBackdrop :map-id="store.activeBattle.raidId === 'chongyang' ? COOP_RAIDS.chongyang.mapId : store.player.currentMapId"
         :shichen-idx="store.shichenIdx" battle />

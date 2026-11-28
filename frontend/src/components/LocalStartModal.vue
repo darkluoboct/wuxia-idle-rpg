@@ -12,6 +12,15 @@ const newOrigin = ref<OriginId>()
 function startNewGame() {
   if (newOrigin.value) store.startGame('NEW', newOrigin.value)
 }
+function confirmDeleteSave() {
+  store.askConfirm({
+    title: '删除本地存档',
+    body: '将清空当前角色的浏览器试玩存档，删除后无法恢复。确定删除吗？',
+    confirmText: '确认删除',
+    tone: 'danger',
+    onConfirm: () => store.deleteSave(),
+  })
+}
 </script>
 
 <template>
@@ -31,7 +40,7 @@ function startNewGame() {
           </p>
         </div>
         <div class="flex gap-2">
-          <button class="btn btn-sm" title="删除本地存档" @click="store.deleteSave()">删除存档</button>
+          <button class="btn btn-sm" title="删除本地存档" @click="confirmDeleteSave">删除存档</button>
           <button class="btn btn-seal" @click="store.continueGame()">继续</button>
         </div>
       </div>

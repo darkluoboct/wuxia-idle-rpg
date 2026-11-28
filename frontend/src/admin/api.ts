@@ -7,11 +7,27 @@ export class AdminError extends Error {
   }
 }
 
-export async function adminApi<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
+export const ADMIN_TIMEOUT_MS = 15_000
+
+export interface AdminApiOptions {
+  idempotencyKey?: string
+  timeoutMs?: number
+}
+
+export async function adminApi<T>(
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+  path: string,
+  body?: unknown,
+  options?: AdminApiOptions,
+): Promise<T> {
+  const headers: Record<string, string> = {}
+  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  if (method !== 'GET') headers['Idempotency-Key'] = options?.idempotencyKey ?? crypto.randomUUID()
   const response = await fetch(`/api/admin${path}`, {
     method, credentials: 'same-origin',
-    headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+    headers,
     body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(options?.timeoutMs ?? ADMIN_TIMEOUT_MS),
   })
   const data = await response.json().catch(() => ({}))
   // 会话过期或被停用：通知外壳回到登录页
@@ -25,7 +41,10 @@ const beijing = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', ye
 /** 北京时间；永久与未设置单独写 */
 export const formatTime = (at: number | null | undefined) => at === null || at === undefined ? '—' : at >= FOREVER ? '永久' : beijing.format(at)
 
-export const errorText = (error: unknown) => error instanceof Error ? error.message : '请求失败，稍后再试'
+export const errorText = (error: unknown) => {
+  if (error instanceof Error && error.name === 'TimeoutError') return '请求超时，请稍后再试'
+  return error instanceof Error ? error.message : '请求失败，稍后再试'
+}
 
 /** 元宝流水的来源 */
 export const INGOT_REASON_LABEL: Record<string, string> = {

@@ -340,7 +340,7 @@ export function useWorld({ battle, actions, selectTab, cultivation, companions, 
       await apiClient.request('POST', '/raid/team', body.action === 'invite' ? { ...body, raidId: selectedRaidId.value } : body)
     } catch (error) {
       if (player.value.id !== actor || online.phase !== 'ready') return
-      if (error instanceof ApiError && error.status === 401) void online.logout()
+      if (error instanceof ApiError && error.status === 401) online.expireSession()
       else showToast(error instanceof ApiError ? error.message : '组队连接中断，等重连后再试', 'danger')
     } finally {
       if (player.value.id === actor) raidLobbyBusy.value = false

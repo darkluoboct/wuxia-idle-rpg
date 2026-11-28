@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { checkShopGoods, mailAttachmentText, type AdminPermission, type AdminShopGoodsDTO } from '../../../shared/admin.ts'
 import type { ShopCurrency, ShopLimitKind } from '../../../shared/protocol.ts'
 import { adminApi, blankGoods, errorText, formatTime, fromLocalInput, goodsOf } from './api'
@@ -12,6 +12,11 @@ const list = ref<AdminShopGoodsDTO[]>([])
 const error = ref('')
 const notice = ref('')
 const busy = ref(false)
+const editTarget = ref<{ entry: AdminShopGoodsDTO; field: 'price' | 'stock' } | null>(null)
+const editValue = ref('')
+const editError = ref('')
+const editBusy = ref(false)
+const editDialog = ref<HTMLDialogElement>()
 const form = reactive({
   title: '', description: '', currency: 'INGOT' as ShopCurrency, price: 100, limitKind: '' as ShopLimitKind | '', limitCount: 1,
   stock: '' as number | '', hours: '' as number | '', startsAt: '', sort: 0,
@@ -62,24 +67,88 @@ async function update(entry: AdminShopGoodsDTO, changes: Record<string, unknown>
   try {
     await adminApi('POST', `/shop/${entry.id}`, changes)
     await load()
+    return true
   } catch (cause) {
     error.value = errorText(cause)
+    return false
   }
 }
 
-function ask(message: string, current: number | null) {
-  const answer = window.prompt(message, current === null ? '' : String(current))
-  if (answer === null) return undefined
-  return answer.trim() === '' ? null : Number(answer)
+function openEdit(entry: AdminShopGoodsDTO, field: 'price' | 'stock') {
+  editTarget.value = { entry, field }
+  editValue.value = field === 'price' ? String(entry.price) : entry.stock === null ? '' : String(entry.stock)
+  editError.value = ''
 }
-function reprice(entry: AdminShopGoodsDTO) {
-  const price = ask(`「${entry.title}」新价格（${entry.currency === 'INGOT' ? '元宝' : '纹银'}）`, entry.price)
-  if (price !== undefined && price !== null) void update(entry, { price })
+
+function closeEdit() {
+  if (editBusy.value) return
+  editTarget.value = null
+  editValue.value = ''
+  editError.value = ''
 }
-function restock(entry: AdminShopGoodsDTO) {
-  const stock = ask(`「${entry.title}」全服总库存（已售 ${entry.sold}；留空为不限量）`, entry.stock)
-  if (stock !== undefined) void update(entry, { stock })
+
+async function submitEdit() {
+  const target = editTarget.value
+  if (!target || editBusy.value) return
+  const raw = editValue.value.trim()
+  let changes: Record<string, unknown>
+  if (target.field === 'price') {
+    if (!/^\d+$/.test(raw)) {
+      editError.value = '价格须为正整数'
+      return
+    }
+    const price = Number(raw)
+    if (!Number.isFinite(price) || !Number.isSafeInteger(price) || price < 1) {
+      editError.value = '价格须为正整数'
+      return
+    }
+    changes = { price }
+  } else if (raw === '') {
+    changes = { stock: null }
+  } else {
+    if (!/^\d+$/.test(raw)) {
+      editError.value = '库存须为非负整数或留空'
+      return
+    }
+    const stock = Number(raw)
+    if (!Number.isFinite(stock) || !Number.isSafeInteger(stock) || stock < 0) {
+      editError.value = '库存须为非负整数或留空'
+      return
+    }
+    changes = { stock }
+  }
+
+  editBusy.value = true
+  editError.value = ''
+  try {
+    await adminApi('POST', `/shop/${target.entry.id}`, changes)
+    editTarget.value = null
+    editValue.value = ''
+    await load()
+  } catch (cause) {
+    editError.value = errorText(cause)
+  } finally {
+    editBusy.value = false
+  }
 }
+
+watch([editDialog, editTarget], ([element, target]) => {
+  if (!element) return
+  const shouldOpen = target !== null
+  if (element.open === shouldOpen) return
+  if (shouldOpen) {
+    if (typeof element.showModal === 'function') element.showModal()
+    else element.setAttribute('open', '')
+  } else if (typeof element.close === 'function') {
+    element.close()
+  } else {
+    element.removeAttribute('open')
+  }
+}, { flush: 'post' })
+
+onBeforeUnmount(() => {
+  if (editDialog.value && typeof editDialog.value.close === 'function') editDialog.value.close()
+})
 </script>
 
 <template>
@@ -138,8 +207,8 @@ function restock(entry: AdminShopGoodsDTO) {
             <td><span class="tag" :class="onSale(entry) === '在售' ? 'tag-ok' : ''">{{ onSale(entry) }}</span></td>
             <td>
               <div v-if="props.can('shop')" class="flex flex-wrap gap-1">
-                <button class="btn btn-sm" @click="reprice(entry)">改价</button>
-                <button class="btn btn-sm" @click="restock(entry)">库存</button>
+                <button class="btn btn-sm" @click="openEdit(entry, 'price')">改价</button>
+                <button class="btn btn-sm" @click="openEdit(entry, 'stock')">库存</button>
                 <button class="btn btn-sm" :class="entry.hidden ? '' : 'btn-danger'" @click="update(entry, { hidden: !entry.hidden })">{{ entry.hidden ? '重新上架' : '下架' }}</button>
               </div>
             </td>
@@ -147,5 +216,32 @@ function restock(entry: AdminShopGoodsDTO) {
         </tbody>
       </table>
     </div>
+
+    <dialog
+      v-if="editTarget" ref="editDialog" class="admin-dialog" :aria-label="editTarget.field === 'price' ? '修改商品价格' : '修改商品库存'"
+      @cancel.prevent="closeEdit" @click.self="closeEdit"
+    >
+      <form class="space-y-3 p-5" novalidate @submit.prevent="submitEdit">
+        <h3 class="text-base font-semibold">
+          {{ editTarget.field === 'price'
+            ? `修改「${editTarget.entry.title}」价格（${editTarget.entry.currency === 'INGOT' ? '元宝' : '纹银'}）`
+            : `修改「${editTarget.entry.title}」全服总库存` }}
+        </h3>
+        <p v-if="editTarget.field === 'stock'" class="muted text-xs">已售 {{ editTarget.entry.sold }}；留空表示不限量。</p>
+        <label class="block space-y-1 text-sm">
+          <span>{{ editTarget.field === 'price' ? '新价格' : '总库存' }}</span>
+          <input
+            v-model="editValue" class="input w-full tabular-nums" type="text" inputmode="numeric"
+            :placeholder="editTarget.field === 'price' ? '正整数' : '非负整数，留空不限量'"
+            :aria-label="editTarget.field === 'price' ? '新价格' : '总库存'"
+          >
+        </label>
+        <p v-if="editError" class="danger text-xs" role="alert">{{ editError }}</p>
+        <div class="flex justify-end gap-2 pt-1">
+          <button type="button" class="btn" :disabled="editBusy" @click="closeEdit">取消</button>
+          <button type="submit" class="btn btn-primary" :disabled="editBusy">保存</button>
+        </div>
+      </form>
+    </dialog>
   </div>
 </template>

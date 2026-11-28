@@ -177,9 +177,22 @@ export function useOnlineGame(callbacks: OnlineGameCallbacks, prepare: () => Pro
 
   function logout() {
     return authorize(async () => {
-      await apiClient.request('POST', '/auth/logout')
-      endSession()
+      try {
+        await apiClient.request('POST', '/auth/logout')
+      } finally {
+        endSession()
+      }
     })
+  }
+
+  function expireSession() {
+    if (phase.value !== 'login') endSession()
+  }
+
+  function cancelRetry() {
+    if (!retryAction.value || actionBusy.value) return
+    retryAction.value = null
+    if (phase.value === 'ready') void refresh()
   }
 
   function action<T>(method: 'POST' | 'PUT', path: string, body: unknown, done: (result: T) => void) {
@@ -234,6 +247,7 @@ export function useOnlineGame(callbacks: OnlineGameCallbacks, prepare: () => Pro
   return {
     phase, authBusy, authError, roomConnected, revision,
     actionBusy, isSubmitting, canRetry: computed(() => retryAction.value !== null),
-    resume, signIn, create, deleteCharacter, logout, action, retry: () => retryAction.value?.(),
+    resume, signIn, create, deleteCharacter, logout, expireSession,
+    action, retry: () => retryAction.value?.(), cancelRetry,
   }
 }

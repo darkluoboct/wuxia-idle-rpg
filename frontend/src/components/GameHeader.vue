@@ -10,6 +10,7 @@ import { IS_MOCK_MODE } from '@/network/apiClient'
 defineProps<{
   tabs: { key: MainTab; label: string; icon: Component; hotkey: string }[]
   badges: Partial<Record<MainTab, string>>
+  taskBadge?: string
   inBattle: boolean
   wideWorkspace: boolean
   arsenalWorkspace: boolean
@@ -72,8 +73,14 @@ const toggleDrawer = (drawer: 'CHAR' | 'WORLD' | 'CHAT') => {
         <Mail />
         <b v-if="unreadMail" class="absolute -right-0.5 -top-0.5 min-w-4 rounded-full bg-[var(--cinnabar)] px-1 text-xs leading-4 text-white tabular-nums">{{ unreadMail }}</b>
       </button>
-      <button class="wuxia-icon" :aria-label="journalReturn ? '返回任务与玩法' : '任务与玩法'" :title="journalReturn ? '返回任务与玩法' : '任务与玩法'"
-        aria-haspopup="dialog" :disabled="inBattle" @click="emit('tasks')"><ScrollText /></button>
+      <button
+        class="wuxia-icon relative" :aria-label="journalReturn ? '返回任务与玩法' : '任务与玩法'"
+        :aria-description="taskBadge" :title="taskBadge ? `${journalReturn ? '返回任务与玩法' : '任务与玩法'}（${taskBadge}）` : (journalReturn ? '返回任务与玩法' : '任务与玩法')"
+        aria-haspopup="dialog" :disabled="inBattle" @click="emit('tasks')"
+      >
+        <ScrollText />
+        <i v-if="taskBadge" class="absolute right-0.5 top-0.5 h-2 w-2 rounded-full bg-[var(--cinnabar)]" aria-hidden="true" />
+      </button>
       <button
         class="wuxia-icon relative md:hidden" :aria-label="chatPrivateUnread ? `江湖传音，${chatPrivateUnread} 条私聊未读` : '江湖传音'" title="江湖传音"
         aria-controls="chat-sheet" :aria-expanded="ui.mobileDrawer === 'CHAT'" @click="toggleDrawer('CHAT')"

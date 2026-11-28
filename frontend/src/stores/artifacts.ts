@@ -192,7 +192,7 @@ export function useArtifacts({ actions, battle, chat }: {
       startLocalBattle(report, null, () => {
         holdLocally('SEIZE')
         announceDuel({ won, attemptsLeft }, null)
-      })
+      }, undefined, true)
     })).finally(refreshArtifacts)
   }
 

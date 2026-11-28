@@ -11,7 +11,7 @@ import GlobalOverlays from '@/components/GlobalOverlays.vue'
 import CultivateView from '@/views/CultivateView.vue'
 import { useGameHotkeys } from '@/composables/useGameHotkeys'
 import { useInterfacePrefs } from '@/stores/interfacePrefs'
-import { useNavBadges } from '@/composables/useNavBadges'
+import { useNavBadges, useTaskJournalBadge } from '@/composables/useNavBadges'
 import { isOriginId, ORIGIN_IDS } from '../../shared/origins.ts'
 import './styles/shell.css'
 import './styles/rails.css'
@@ -104,6 +104,7 @@ watch(currentTab, () => {
 /** 门派、市井随剧情开放，未开放时不显示 */
 const openTabs = computed(() => navTabs.filter((t) => store.mainTabOpen(t.key)))
 const badges = useNavBadges(store)
+const taskBadge = useTaskJournalBadge(store)
 const stage = ref<HTMLElement>()
 watch([currentTab, inBattle], () => { if (stage.value) stage.value.scrollTop = 0 })
 useGameHotkeys(store,
@@ -126,7 +127,7 @@ onMounted(() => {
 <template>
   <CharacterSelect v-if="visible && (choosingCharacter || store.onlinePhase === 'create')" :can-return="hasEnteredJianghu" @enter="enterJianghu" @back="returnFromSelection" />
   <div v-else-if="visible && store.onlinePhase === 'ready'" class="wuxia-shell" :class="{ 'scene-motion-off': !prefs.sceneMotion }">
-    <GameHeader :tabs="openTabs" :badges="badges" :in-battle="inBattle" :wide-workspace="wideWorkspace"
+    <GameHeader :tabs="openTabs" :badges="badges" :task-badge="taskBadge" :in-battle="inBattle" :wide-workspace="wideWorkspace"
       :arsenal-workspace="arsenalWorkspace" :journal-return="journalReturn" :unread-mail="store.unreadMail"
       :chat-private-unread="store.chatPrivateUnread" :chat-public-unread="store.chatPublicUnread"
       @select="store.selectTab" @home="confirmBackToTitle" @choose="confirmChooseCharacter" @logout="confirmLogout"
@@ -161,9 +162,10 @@ onMounted(() => {
 
 
 
-    <div v-if="store.canRetryOnline" class="panel fixed right-3 top-16 z-40 flex items-center gap-2 p-2 text-sm">
+    <div v-if="store.canRetryOnline" class="panel fixed right-3 top-16 z-40 flex items-center gap-2 p-2 text-sm" role="alert">
       <span>连接中断</span>
       <button class="btn btn-sm btn-gold" :disabled="store.onlineRetryBusy" @click="store.retryOnlineAction()">重试这次操作</button>
+      <button class="btn btn-sm" :disabled="store.onlineRetryBusy" @click="store.cancelOnlineRetry()">放弃重试</button>
     </div>
 
     <!-- 抽屉遮罩 -->

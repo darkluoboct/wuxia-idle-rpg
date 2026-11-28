@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
+import { onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ADMIN_ROLE_LABEL, type AdminAccountDTO, type AdminMeDTO, type AdminRole } from '../../../shared/admin.ts'
 import { adminApi, errorText, formatTime } from './api'
 
@@ -10,6 +10,11 @@ const list = ref<AdminAccountDTO[]>([])
 const error = ref('')
 const notice = ref('')
 const form = reactive({ loginName: '', password: '', role: 'SUPPORT' as AdminRole })
+const resetTarget = ref<AdminAccountDTO | null>(null)
+const resetPasswordValue = ref('')
+const resetError = ref('')
+const resetBusy = ref(false)
+const resetDialog = ref<HTMLDialogElement>()
 
 async function load() {
   try {
@@ -38,10 +43,61 @@ const create = () => run(async () => {
   form.password = ''
 }, '已建好后台账号')
 const update = (row: AdminAccountDTO, body: Record<string, unknown>, done: string) => run(() => adminApi('POST', `/admins/${row.id}`, body), done)
-function resetPassword(row: AdminAccountDTO) {
-  const password = window.prompt(`给「${row.login}」设新密码（至少 12 位）`)
-  if (password) void update(row, { password }, `已重设「${row.login}」的密码，他需要重新登录`)
+
+function openResetPassword(row: AdminAccountDTO) {
+  resetTarget.value = row
+  resetPasswordValue.value = ''
+  resetError.value = ''
 }
+
+function closeResetPassword() {
+  if (resetBusy.value) return
+  resetTarget.value = null
+  resetPasswordValue.value = ''
+  resetError.value = ''
+}
+
+async function submitResetPassword() {
+  const row = resetTarget.value
+  if (!row || resetBusy.value) return
+  if (resetPasswordValue.value.length < 12) {
+    resetError.value = '新密码至少 12 位'
+    return
+  }
+  resetBusy.value = true
+  resetError.value = ''
+  error.value = ''
+  notice.value = ''
+  try {
+    await adminApi('POST', `/admins/${row.id}`, { password: resetPasswordValue.value })
+    resetTarget.value = null
+    resetPasswordValue.value = ''
+    notice.value = `已重设「${row.login}」的密码，他需要重新登录`
+    await load()
+  } catch (cause) {
+    resetError.value = errorText(cause)
+  } finally {
+    resetBusy.value = false
+  }
+}
+
+watch([resetDialog, resetTarget], ([element, target]) => {
+  if (!element) return
+  const shouldOpen = target !== null
+  if (element.open === shouldOpen) return
+  if (shouldOpen) {
+    if (typeof element.showModal === 'function') element.showModal()
+    else element.setAttribute('open', '')
+  } else if (typeof element.close === 'function') {
+    element.close()
+  } else {
+    element.removeAttribute('open')
+  }
+}, { flush: 'post' })
+
+onBeforeUnmount(() => {
+  if (resetDialog.value && typeof resetDialog.value.close === 'function') resetDialog.value.close()
+})
 </script>
 
 <template>
@@ -75,7 +131,7 @@ function resetPassword(row: AdminAccountDTO) {
             <td><span class="tag" :class="row.disabled ? 'tag-danger' : 'tag-ok'">{{ row.disabled ? '已停用' : '启用' }}</span></td>
             <td class="whitespace-nowrap text-xs">{{ formatTime(row.createdAt) }}</td>
             <td class="space-x-1 whitespace-nowrap">
-              <button class="btn btn-sm" @click="resetPassword(row)">重设密码</button>
+              <button class="btn btn-sm" @click="openResetPassword(row)">重设密码</button>
               <button
                 v-if="row.id !== props.me.id" class="btn btn-sm" :class="row.disabled ? '' : 'btn-danger'"
                 @click="update(row, { disabled: !row.disabled }, row.disabled ? `已启用「${row.login}」` : `已停用「${row.login}」`)"
@@ -85,5 +141,27 @@ function resetPassword(row: AdminAccountDTO) {
         </tbody>
       </table>
     </div>
+
+    <dialog
+      v-if="resetTarget" ref="resetDialog" class="admin-dialog" aria-label="重设密码"
+      @cancel.prevent="closeResetPassword" @click.self="closeResetPassword"
+    >
+      <form class="space-y-3 p-5" novalidate @submit.prevent="submitResetPassword">
+        <h3 class="text-base font-semibold">重设「{{ resetTarget.login }}」的密码</h3>
+        <p class="muted text-xs">重设后该账号现有登录会话将失效，需使用新密码重新登录。</p>
+        <label class="block space-y-1 text-sm">
+          <span>新密码</span>
+          <input
+            v-model="resetPasswordValue" class="input w-full" type="password" autocomplete="new-password"
+            minlength="12" placeholder="至少 12 位" aria-label="新密码" required
+          >
+        </label>
+        <p v-if="resetError" class="danger text-xs" role="alert">{{ resetError }}</p>
+        <div class="flex justify-end gap-2 pt-1">
+          <button type="button" class="btn" :disabled="resetBusy" @click="closeResetPassword">取消</button>
+          <button type="submit" class="btn btn-primary" :disabled="resetBusy">确认重设</button>
+        </div>
+      </form>
+    </dialog>
   </div>
 </template>

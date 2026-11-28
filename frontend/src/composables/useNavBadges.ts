@@ -5,6 +5,15 @@ import { acupointCost, canOpenAcupoint } from '../../../shared/player.ts'
 import { IDLE_CAP_MS } from '../../../shared/trialStages.ts'
 import { useGrowthReadiness } from './useGrowthReadiness'
 
+export function useTaskJournalBadge(store: ReturnType<typeof useGameStore>) {
+  return computed<string | undefined>(() => {
+    const dailyReady = store.featureOpen('DAILY') && !store.daily.claimed && store.daily.tasks.every(({ done }) => done)
+    if (store.ftueReady || dailyReady) return '有待领取的赏赐'
+    if (store.pendingAdventure || store.adventureQueue.length) return '有待处理的奇遇'
+    return undefined
+  })
+}
+
 export function useNavBadges(store: ReturnType<typeof useGameStore>) {
   const { canBreak, canLevel } = useGrowthReadiness(store)
   const unreadGear = ref(false)
@@ -28,8 +37,6 @@ export function useNavBadges(store: ReturnType<typeof useGameStore>) {
     const outbid = auction && auction.lot.closesAt > store.worldTime && !auction.lot.leading && auction.history.some((bid) => bid.self)
     return {
       CULTIVATE: cultivation,
-      JIANGHU: store.ftueReady || (!store.daily.claimed && store.daily.tasks.every(({ done }) => done)) ? '有待领取的赏赐'
-        : store.pendingAdventure || store.adventureQueue.length ? '有待处理的奇遇' : undefined,
       ARSENAL: unreadGear.value ? '有新装备' : readyPoint ? '可以冲穴' : undefined,
       SECT: store.canPromoteSect && !store.sectPromotionBlockReason ? '可以参加晋升考核'
         : store.hasUnclaimedSectRewards || store.mayReceiveSnakeRecipe ? '有待领取的门派奖励'
