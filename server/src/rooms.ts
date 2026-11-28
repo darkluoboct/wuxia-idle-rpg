@@ -13,6 +13,8 @@ interface Connection {
   socket: WebSocket
   session: Session
   alive: boolean
+  msgWindowStart: number
+  msgCount: number
 }
 
 interface Presence {
@@ -48,8 +50,14 @@ interface Room {
 
 /** 附近名单最多列这么多位；同图人数照常全数 */
 export const ROOM_LIST_LIMIT = 50
+/** 单账号允许同时保持的 WebSocket 连接上限 */
+export const MAX_WS_CONNECTIONS_PER_PLAYER = 5
 /** 同图的变动攒半秒合成一条推送，重启后全服同时重连也不会每进一人就给全图发一次 */
 const ROOM_FLUSH_MS = 500
+/** 单连接 WebSocket 消息帧限频窗口与阈值 */
+const WS_MSG_WINDOW_MS = 10_000
+const WS_MSG_MAX_PER_WINDOW = 20
+const WS_MSG_KILL_PER_WINDOW = 60
 
 /** 附近名单列谁：能出手的（被通缉、押镖、执真品）排前面，其余按进图先后，先来的一直在名单里，推送最少 */
 export function roomWindow(players: RoomPlayerDTO[], limit = ROOM_LIST_LIMIT) {
@@ -206,6 +214,9 @@ export function registerRooms(app: FastifyInstance) {
       const session = await requireSession(request)
       const initial = await readPresence(session.accountId)
       if (!initial) throw new GameError(404, 'PLAYER_NOT_CREATED', '先创建你的角色')
+      if ((online.get(initial.info.id)?.connections.size ?? 0) >= MAX_WS_CONNECTIONS_PER_PLAYER) {
+        throw new GameError(429, 'WS_TOO_MANY_CONNECTIONS', '同时打开的江湖页面太多，请关闭多余标签页')
+      }
       joining.set(request, { session, initial })
     },
   }, (socket, request) => {
@@ -213,9 +224,13 @@ export function registerRooms(app: FastifyInstance) {
     joining.delete(request)
     const id = initial.info.id
     const existing = online.get(id)
+    if (existing && existing.connections.size >= MAX_WS_CONNECTIONS_PER_PLAYER) {
+      socket.close(1008, 'Too many connections')
+      return
+    }
     if (existing) updatePresence(initial)
     const member: Member = existing ?? { ...initial, connections: new Set() }
-    const connection = { socket, session, alive: true }
+    const connection: Connection = { socket, session, alive: true, msgWindowStart: Date.now(), msgCount: 0 }
     member.connections.add(connection)
     online.set(id, member)
 
@@ -224,9 +239,24 @@ export function registerRooms(app: FastifyInstance) {
     socket.on('pong', () => { connection.alive = true })
     socket.on('message', (data, binary) => {
       if (!member.connections.has(connection)) return
-      if (connection.session.expiresAt <= Date.now()) {
+      const now = Date.now()
+      if (connection.session.expiresAt <= now) {
         leave(member, connection)
         socket.close(1008, 'Session expired')
+        return
+      }
+      if (now - connection.msgWindowStart >= WS_MSG_WINDOW_MS) {
+        connection.msgWindowStart = now
+        connection.msgCount = 0
+      }
+      connection.msgCount++
+      if (connection.msgCount > WS_MSG_KILL_PER_WINDOW) {
+        leave(member, connection)
+        socket.close(1008, 'Rate limit exceeded')
+        return
+      }
+      if (connection.msgCount > WS_MSG_MAX_PER_WINDOW) {
+        send(connection, { event: 'CHAT_REJECTED', data: { code: 'WS_RATE_LIMIT', message: '消息发送太频繁，请稍后再试' } })
         return
       }
       let message: { event?: unknown; data?: unknown } | undefined
@@ -281,7 +311,17 @@ export function registerRooms(app: FastifyInstance) {
   heartbeat.unref()
   app.addHook('onClose', async () => {
     clearInterval(heartbeat)
+    for (const member of [...online.values()]) {
+      for (const connection of [...member.connections]) {
+        member.connections.delete(connection)
+        if (connection.socket.readyState === 0 || connection.socket.readyState === 1) {
+          connection.socket.close(1001, 'Server shutting down')
+        }
+      }
+    }
+    online.clear()
     for (const room of rooms.values()) clearTimeout(room.timer)
+    rooms.clear()
   })
 
   function onlineMap(playerId: string) {

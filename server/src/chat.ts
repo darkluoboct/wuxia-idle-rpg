@@ -45,6 +45,19 @@ export function chatMessageOf(row: MessageRow): ChatMessageDTO {
 export function registerChat(app: FastifyInstance, rooms: ReturnType<typeof registerRooms>) {
   /** 每人每个频道上次发言的时刻 */
   const lastSent = new Map<string, Partial<Record<ChatChannel, number>>>()
+  const maxCooldown = Math.max(...Object.values(CHAT_RULES.cooldownMs))
+  const lastSentPruner = setInterval(() => {
+    const cutoff = Date.now() - Math.max(60_000, maxCooldown * 6)
+    for (const [playerId, record] of lastSent) {
+      const latest = Math.max(0, ...Object.values(record).filter((value): value is number => typeof value === 'number'))
+      if (latest < cutoff) lastSent.delete(playerId)
+    }
+  }, 5 * 60_000)
+  lastSentPruner.unref()
+  app.addHook('onClose', async () => {
+    clearInterval(lastSentPruner)
+    lastSent.clear()
+  })
 
   rooms.onChat((speaker, message) => {
     void speak(speaker, message).catch((error) => {

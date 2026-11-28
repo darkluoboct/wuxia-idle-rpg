@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { on, once } from 'node:events'
-import { readdir, readFile } from 'node:fs/promises'
 import { after, before, describe, it, mock } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import cookie from '@fastify/cookie'
@@ -26,12 +25,15 @@ import { QUANZHEN_LIBRARY } from '../../shared/quanzhen.ts'
 import { sectChoreOf } from '../../shared/sectDaily.ts'
 import { fragmentGoodId } from '../../shared/sectExchange.ts'
 import { BETRAYAL_BOUNTY, SECT_CHIEF_SALUTE_QI, SECT_SALUTE_QI, sectContestEndsAt, sectContestWeek } from '../../shared/sectProgress.ts'
+import { getSkillMasteryCap } from '../../shared/skillMastery.ts'
 import { hasTrialPart, trialPartId, trialSetOfStage, trialStageOf } from '../../shared/trialStages.ts'
 import { ONLINE_STORY_CHAPTERS, ONLINE_STORY_PROGRESS_VERSION } from '../../shared/storyData.ts'
 import { xiangyangReward, xiangyangWar, xiangyangWarOf } from '../../shared/xiangyang.ts'
 import type { AdminAuditDTO, AdminChatMessageDTO, AdminDashboardDTO, AdminDeletedPlayerDTO, AdminMailDTO, AdminPlayerDetailDTO, AdminPlayerRowDTO, AdminReportDTO } from '../../shared/admin.ts'
 import { RAID_LEND, raidLendQi } from '../../shared/mirror.ts'
-import { GameError, TRUST_PROXY } from '../src/http.ts'
+import { registerHealth } from '../src/health.ts'
+import { GameError, requestFingerprint, TRUST_PROXY } from '../src/http.ts'
+import { runMigrations } from '../src/migrate.ts'
 
 const connection = process.env.GAME_TEST_DATABASE_URL ?? process.env.STORY_TEST_DATABASE_URL
 
@@ -59,9 +61,7 @@ describe('联机战斗', { skip: connection ? false : '请设置 GAME_TEST_DATAB
       }
       return Reflect.apply(clientQuery, this, args)
     })
-    const migrations = new URL('../migrations/', import.meta.url)
-    const files = (await readdir(migrations)).filter((name) => /^\d+_.*\.sql$/.test(name)).sort()
-    for (const file of files) await db.query(await readFile(new URL(file, migrations), 'utf8'))
+    await runMigrations(db)
 
     const { registerRooms } = await import('../src/rooms.ts')
     const { registerRaidLobby } = await import('../src/raidLobby.ts')
@@ -77,6 +77,7 @@ describe('联机战斗', { skip: connection ? false : '请设置 GAME_TEST_DATAB
     app.addHook('preHandler', async (request) => {
       if (request.url === '/ws') await beforeRoomRegistration?.()
     })
+    registerHealth(app, db, () => false)
     const rooms = registerRooms(app)
     registerAuth(app, false, rooms.closeSession)
     registerGame(app, rooms, registerRaidLobby(app, rooms))
@@ -588,6 +589,12 @@ describe('联机战斗', { skip: connection ? false : '请设置 GAME_TEST_DATAB
         assert.equal(player.qiExp - beforeJuxian[index].player.qiExp, expectedRewards[index].qiExp)
         assert.equal(player.silver - beforeJuxian[index].player.silver, expectedRewards[index].silver)
       }
+      // 当日已领满 3 次副本奖赏：第 4 次可陪打但不重复发奖；次日恢复领奖
+      const cappedStart = await prepare('juxian')
+      const capped = await leader.act<BattleReportDTO>(startPath, cappedStart)
+      assert.equal(capped.result.rewards, undefined)
+      assert.equal(capped.snapshot.juxianClears, 1)
+      fixedServerTime = Date.now() + 86_400_000
       const veteranStart = await prepare('juxian')
       const veteran = await leader.act<BattleReportDTO>(startPath, veteranStart)
       assert.deepEqual(veteran.result.rewards, repeatRewards)
@@ -597,6 +604,7 @@ describe('联机战斗', { skip: connection ? false : '请设置 GAME_TEST_DATAB
       assert.equal(original.snapshot.juxianClears, 2)
       assert.equal(original.snapshot.player.silver, veteran.snapshot.player.silver)
     } finally {
+      fixedServerTime = undefined
       await Promise.all(sockets.map(async (socket) => {
         const closed = once(socket, 'close')
         socket.close()
@@ -1612,7 +1620,8 @@ describe('联机战斗', { skip: connection ? false : '请设置 GAME_TEST_DATAB
     const headers = { cookie: `${login.cookies[0].name}=${login.cookies[0].value}` }
     return {
       get: (path: string) => app.inject({ method: 'GET', url: `/api/admin${path}`, headers }),
-      post: (path: string, payload?: Record<string, unknown>) => app.inject({ method: 'POST', url: `/api/admin${path}`, headers, payload }),
+      post: (path: string, payload?: Record<string, unknown>, extraHeaders?: Record<string, string>) =>
+        app.inject({ method: 'POST', url: `/api/admin${path}`, headers: extraHeaders ? { ...headers, ...extraHeaders } : headers, payload }),
     }
   }
 
@@ -2047,7 +2056,7 @@ describe('联机战斗', { skip: connection ? false : '请设置 GAME_TEST_DATAB
   it('鬼市暗拍：心理价全数冻结、鬼市代为跟价，被压过原数退还并推送，临近落槌顺延，落槌按成交价结算', async () => {
     const path = '/market/auction'
     const [first, second] = await Promise.all([createRookie('bid_a'), createRookie('bid_b')])
-    await Promise.all([first, second].map(({ id }) => profile(id, { goldIngot: 2_000 })))
+    await Promise.all([first, second].map(({ id }) => profile(id, { level: 10, goldIngot: 2_000 })))
     // 拿未来的一场来测，避开真实时间正好在落槌后的两小时
     const day = auctionDay(Date.now()) + 2
     const { opensAt, closesAt } = auctionWindow(day)
@@ -2134,7 +2143,7 @@ describe('联机战斗', { skip: connection ? false : '请设置 GAME_TEST_DATAB
     const players = await Promise.all(names.map(createRookie))
     const early = players.slice(0, 6)
     const late = players[6]
-    await Promise.all(players.map(({ id }) => profile(id, { goldIngot: 1_000 })))
+    await Promise.all(players.map(({ id }) => profile(id, { level: 10, goldIngot: 1_000 })))
     const finishDaily = (day: number, who = players) => Promise.all(who.map(({ id }) =>
       profile(id, { daily: { day, done: DAILY_TASKS.map(({ id: task }) => task), claimed: false } })))
     // 起拍 180 的一场：红封池 54 元宝，每份至少 10，七人持签只能中五人
@@ -2537,6 +2546,291 @@ describe('联机战斗', { skip: connection ? false : '请设置 GAME_TEST_DATAB
       for (const socket of sockets) socket.close()
     }
   })
+
+  it('P0 运维探针与版本化迁移：/healthz、/readyz 正常，schema_migrations 幂等跳过已执行迁移', async () => {
+    const health = await app.inject({ method: 'GET', url: '/healthz' })
+    assert.equal(health.statusCode, 200)
+    assert.equal(health.json().ok, true)
+    assert.equal(typeof health.json().uptime, 'number')
+
+    const ready = await app.inject({ method: 'GET', url: '/readyz' })
+    assert.equal(ready.statusCode, 200)
+    assert.equal(ready.json().ok, true)
+    assert.equal(ready.json().db, 'up')
+
+    const { rows } = await db.query<{ version: string }>('SELECT version FROM schema_migrations ORDER BY version')
+    assert.ok(rows.some(({ version }) => version === '027_p0_indexes_and_safety.sql'))
+    assert.deepEqual(await runMigrations(db), [])
+  })
+
+  it('P0 鬼市暗拍防刷：低于 10 级禁止出价，0 元宝不能抬价或顺延，顺延总时长封顶 30 分钟', async () => {
+    const path = '/market/auction'
+    const [underLevel, rich, broke] = await Promise.all([createRookie('p0_auc_low'), createRookie('p0_auc_rich'), createRookie('p0_auc_zero')])
+    await profile(underLevel.id, { level: 9, goldIngot: 5_000 })
+    await profile(rich.id, { level: 10, goldIngot: 100_000 })
+    await profile(broke.id, { level: 10, goldIngot: 0 })
+
+    const day = auctionDay(Date.now()) + 12
+    const { opensAt, closesAt } = auctionWindow(day)
+    const { startPrice } = auctionLot(day)
+    const step = AUCTION_BID_STEP
+    try {
+      fixedServerTime = opensAt + 60_000
+      // 未满 10 级拦截
+      const lowRes = await underLevel.post(path, { action: 'bid', day, maxPrice: startPrice })
+      assert.deepEqual([lowRes.statusCode, lowRes.json().code], [409, 'AUCTION_LEVEL_REQUIRED'])
+
+      // 富豪立心理价
+      const open = await rich.act<AuctionResult>(path, { action: 'bid', day, maxPrice: startPrice + 10 * step })
+      assert.equal(open.result.action === 'bid' && open.result.price, startPrice)
+
+      // 临近落槌时 0 元宝号尝试恶意抬价（即便低于领先者心理价）：必须拒绝，且现价与落槌时间不变
+      fixedServerTime = closesAt - 60_000
+      const zeroRes = await broke.post(path, { action: 'bid', day, maxPrice: startPrice + 2 * step })
+      assert.deepEqual([zeroRes.statusCode, zeroRes.json().code], [409, 'INGOT_INSUFFICIENT'])
+      const afterZero = await rich.read<AuctionBoardDTO>(path)
+      assert.deepEqual([afterZero.lot.price, afterZero.lot.closesAt], [startPrice, closesAt])
+
+      // 顺延封顶原落槌时间 + 30 分钟
+      await profile(broke.id, { goldIngot: 100_000 })
+      const maxClosesAt = closesAt + 30 * 60_000
+      let currentClose = closesAt
+      for (let i = 0; i < 8; i++) {
+        fixedServerTime = currentClose - 30_000
+        const challenger = i % 2 === 0 ? broke : rich
+        const board = await challenger.read<AuctionBoardDTO>(path)
+        const bidRes = await challenger.act<AuctionResult>(path, { action: 'bid', day, maxPrice: board.lot.price + 20 * step })
+        assert.equal(bidRes.result.action, 'bid')
+        currentClose = bidRes.result.closesAt
+        assert.ok(currentClose <= maxClosesAt)
+      }
+      assert.equal(currentClose, maxClosesAt)
+    } finally {
+      fixedServerTime = undefined
+    }
+  })
+
+  it('P0 武学升重上限与战内词条防复刷：越界升重拦截，已通主线复刷不入账战内词条收益', async () => {
+    const rookie = await createRookie('p0_cap')
+    const skillId = Object.keys(rookie.snapshot.learnedSkills)[0]
+    const skill = SKILLS[skillId]
+    const capLv1 = getSkillMasteryCap(skill.tier, 1)
+    await profile(rookie.id, { level: 1, qiExp: 100_000 })
+    await db.query('UPDATE player_skills SET mastery = $3 WHERE player_id = $1 AND skill_id = $2', [rookie.id, skillId, capLv1])
+
+    const blocked = await rookie.post('/skill/upgrade', { skillId })
+    assert.deepEqual([blocked.statusCode, blocked.json().code], [409, 'SKILL_MASTERY_CAP'])
+
+    // 提升角色等级后放行升重
+    const nextLevel = Array.from({ length: 60 }, (_, idx) => idx + 2).find((lv) => getSkillMasteryCap(skill.tier, lv) > capLv1)!
+    await profile(rookie.id, { level: nextLevel, qiExp: 100_000 })
+    const upgraded = await rookie.act('/skill/upgrade', { skillId })
+    assert.equal(upgraded.snapshot.learnedSkills[skillId], capLv1 + 1)
+
+    // 战内词条防复刷：装备击杀回真气饰品，首通入账，复刷不再入账
+    const killQiAcc = Object.values(ITEMS).find((item) => item.slot === 'ACC' && item.battleEffects?.some((effect) => effect.kind === 'KILL_QI_GAIN'))!
+    const farmer = await createPlayer('p0_loot')
+    await db.query('INSERT INTO player_items (player_id, item_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [farmer.id, killQiAcc.id])
+    const beforeLoadout = await farmer.read()
+    const preset = { ...beforeLoadout.loadouts.find((entry) => entry.presetIdx === beforeLoadout.player.activePresetIdx)!, accId: killQiAcc.id }
+    await db.query('UPDATE player_loadouts SET preset = $3 WHERE player_id = $1 AND preset_idx = $2', [farmer.id, preset.presetIdx, preset])
+    await strength(farmer.id, 3_500, 1_500, 40, 4, 200)
+
+    fixedServerTime = Date.now() + 10_000
+    try {
+      const firstWin = await farmer.act<StoryChallengeResult>('/story/1-1/challenge')
+      assert.equal(firstWin.result.report.winner, 'ALLY')
+      assert.equal(firstWin.result.firstClear, true)
+      const qiAfterFirst = firstWin.snapshot.player.qiExp
+
+      // 再次挑战已通关的 1-1：不结算离线真气、无首通奖励，且战内击杀真气词条不再入账
+      const repeatWin = await farmer.act<StoryChallengeResult>('/story/1-1/challenge')
+      assert.equal(repeatWin.result.report.winner, 'ALLY')
+      assert.equal(repeatWin.result.firstClear, false)
+      assert.equal(repeatWin.snapshot.player.qiExp, qiAfterFirst)
+    } finally {
+      fixedServerTime = undefined
+    }
+  })
+
+  it('P0 华山与门派演武冷却/日限、襄阳演练 30 秒冷却与演武只读快路径', async () => {
+    const [challenger, target] = await Promise.all([contestPlayer('p0_pvp_a', 'quanzhen'), contestPlayer('p0_pvp_b', 'quanzhen')])
+    const now = sectContestEndsAt(contestWeekId) - 3_600_000
+    fixedServerTime = now
+    try {
+      const seasonId = huashanSeason(now)
+      await challenger.act('/huashan', { action: 'mirror', seasonId })
+      await target.act('/huashan', { action: 'mirror', seasonId })
+      await challenger.act('/huashan', { action: 'challenge', seasonId, targetPlayerId: target.id })
+      // 10 分钟内同对手冷却拦截
+      const hsCooldown = await challenger.post('/huashan', { action: 'challenge', seasonId, targetPlayerId: target.id })
+      assert.deepEqual([hsCooldown.statusCode, hsCooldown.json().code], [409, 'HUASHAN_TARGET_COOLDOWN'])
+
+      // 过 10 分钟放行；满每日 10 次后拦截
+      fixedServerTime = now + 10 * 60_000
+      await challenger.act('/huashan', { action: 'challenge', seasonId, targetPlayerId: target.id })
+      await db.query("UPDATE player_activity_limits SET count = 10 WHERE player_id = $1 AND scope = 'huashan_challenge'", [challenger.id])
+      fixedServerTime = now + 20 * 60_000
+      const hsDaily = await challenger.post('/huashan', { action: 'challenge', seasonId, targetPlayerId: target.id })
+      assert.deepEqual([hsDaily.statusCode, hsDaily.json().code], [409, 'HUASHAN_DAILY_LIMIT'])
+
+      // 门派演武：只读快路径可查询、同对手冷却与每日上限拦截
+      await challenger.act(contestPath, { action: 'mirror', sectId: 'quanzhen', weekId: contestWeekId })
+      await target.act(contestPath, { action: 'mirror', sectId: 'quanzhen', weekId: contestWeekId })
+      const boardBefore = await challenger.read<SectContestBoardDTO>(contestPath)
+      assert.equal(boardBefore.weekId, contestWeekId)
+      await challenger.act(contestPath, { action: 'challenge', sectId: 'quanzhen', weekId: contestWeekId, targetPlayerId: target.id })
+      const scCooldown = await challenger.post(contestPath, { action: 'challenge', sectId: 'quanzhen', weekId: contestWeekId, targetPlayerId: target.id })
+      assert.deepEqual([scCooldown.statusCode, scCooldown.json().code], [409, 'SECT_CONTEST_TARGET_COOLDOWN'])
+      await db.query("UPDATE player_activity_limits SET count = 10 WHERE player_id = $1 AND scope = 'sect_contest_challenge'", [challenger.id])
+      fixedServerTime = now + 30 * 60_000
+      const scDaily = await challenger.post(contestPath, { action: 'challenge', sectId: 'quanzhen', weekId: contestWeekId, targetPlayerId: target.id })
+      assert.deepEqual([scDaily.statusCode, scDaily.json().code], [409, 'SECT_CONTEST_DAILY_LIMIT'])
+
+      // 襄阳演练 30 秒冷却
+      await challenger.act('/xiangyang', { action: 'drill', gate: 'EAST', wave: 1 })
+      const drillBlocked = await challenger.post('/xiangyang', { action: 'drill', gate: 'EAST', wave: 1 })
+      assert.deepEqual([drillBlocked.statusCode, drillBlocked.json().code], [429, 'XIANGYANG_DRILL_COOLDOWN'])
+      fixedServerTime = now + 30 * 60_000 + 30_000
+      assert.equal((await challenger.post('/xiangyang', { action: 'drill', gate: 'EAST', wave: 1 })).statusCode, 200)
+    } finally {
+      fixedServerTime = undefined
+    }
+  })
+
+  it('P0 打狗棒唯一性与删号恢复：执棒与在售摊位禁止删号，收棒清伙伴槽，旧快照恢复自动剔除真品不触发 23505', async () => {
+    const gm = await opsAdmin('gm_p0_restore', 'OPERATOR')
+    const [holder, other] = await Promise.all([createPlayer('p0_del_a'), createPlayer('p0_del_b')])
+    const { nickname } = (await holder.read()).player
+    const remove = (who: typeof holder) => app.inject({
+      method: 'POST', url: '/api/v1/player/delete', headers: who.headers, payload: { nickname: who.snapshot.player.nickname, password: who.password },
+    })
+
+    // 1. 持有打狗棒真品禁止删号
+    await db.query('DELETE FROM player_items WHERE item_id = $1', [DAGOU_STAFF.itemId])
+    await db.query('DELETE FROM unique_artifacts WHERE item_id = $1', [DAGOU_STAFF.itemId])
+    await db.query('INSERT INTO player_items (player_id, item_id) VALUES ($1, $2)', [holder.id, DAGOU_STAFF.itemId])
+    await db.query('INSERT INTO unique_artifacts (item_id, holder_id, held_since, seen_at) VALUES ($1, $2, $3, $3)', [DAGOU_STAFF.itemId, holder.id, Date.now()])
+    const delArtifact = await remove(holder)
+    assert.deepEqual([delArtifact.statusCode, delArtifact.json().code], [409, 'DELETE_HOLDING_ARTIFACT'])
+
+    // 2. 叛离丐帮触发 takeArtifact 时，同时清理伙伴武器槽里的真品
+    await profile(holder.id, { currentSectId: 'gaibang', sectRank: 4 })
+    const snap = await holder.read()
+    const presetWithCompWeapon = {
+      ...snap.loadouts[0],
+      weaponId: null,
+      companionWeapons: { ...(snap.loadouts[0].companionWeapons ?? {}), kezhene: DAGOU_STAFF.itemId },
+    }
+    await db.query('UPDATE player_loadouts SET preset = $3 WHERE player_id = $1 AND preset_idx = $2', [holder.id, presetWithCompWeapon.presetIdx, presetWithCompWeapon])
+    const betrayed = await holder.act('/sect', { action: 'betray', sectId: 'gaibang' })
+    assert.ok(!betrayed.snapshot.ownedItemIds.includes(DAGOU_STAFF.itemId))
+    assert.equal(betrayed.snapshot.loadouts[0].companionWeapons?.kezhene, undefined)
+
+    // 3. 在售鬼市摊位未撤摊前禁止删号
+    await profile(holder.id, { alchemy: { herbs: { sanqi: 5 }, pity: {}, residue: 0 } })
+    const listed = await holder.act<StallResult & { action: 'list' }>('/market/stalls', { action: 'list', kind: 'HERB', goodsId: 'sanqi', qty: 2, unitPrice: 20 })
+    const delStall = await remove(holder)
+    assert.deepEqual([delStall.statusCode, delStall.json().code], [409, 'DELETE_HAS_OPEN_STALLS'])
+    await holder.act('/market/stalls', { action: 'cancel', listingId: listed.result.listingId })
+
+    // 4. 删号后模拟旧快照（含已删/未知字段 + 背包和配装里的真·打狗棒），同时由另一人持有真品；恢复不抛 23505 且剔除真品
+    assert.equal((await remove(holder)).statusCode, 200)
+    await db.query('INSERT INTO player_items (player_id, item_id) VALUES ($1, $2)', [other.id, DAGOU_STAFF.itemId])
+    await db.query('UPDATE unique_artifacts SET holder_id = $2 WHERE item_id = $1', [DAGOU_STAFF.itemId, other.id])
+    await db.query(`
+      UPDATE deleted_players
+      SET snapshot = jsonb_set(
+        jsonb_set(
+          jsonb_set(
+            snapshot,
+            '{player,legacy_dropped_column}', '"ignored"'::jsonb
+          ),
+          '{items}',
+          (snapshot->'items') || jsonb_build_array(jsonb_build_object('player_id', $1::text, 'item_id', $2::text))
+        ),
+        '{loadouts,0,preset}',
+        (snapshot->'loadouts'->0->'preset') || jsonb_build_object('weaponId', $2::text, 'companionWeapons', jsonb_build_object('kezhene', $2::text))
+      )
+      WHERE id = $1`, [holder.id, DAGOU_STAFF.itemId])
+
+    const restored = await gm.post(`/deleted-players/${holder.id}/restore`)
+    assert.equal(restored.statusCode, 200, restored.body)
+    const back = await holder.read()
+    assert.equal(back.player.nickname, nickname)
+    assert.ok(!back.ownedItemIds.includes(DAGOU_STAFF.itemId))
+    assert.equal(back.loadouts[0].weaponId, null)
+    assert.equal(back.loadouts[0].companionWeapons?.kezhene, undefined)
+    assert.ok((await other.read()).ownedItemIds.includes(DAGOU_STAFF.itemId))
+    // 清理真品，避免影响后续测试
+    await db.query('DELETE FROM player_items WHERE item_id = $1', [DAGOU_STAFF.itemId])
+    await db.query('DELETE FROM unique_artifacts WHERE item_id = $1', [DAGOU_STAFF.itemId])
+  })
+
+  it('P0 运营后台安全：登录失败入审计且不记密码，发邮件与资产调整支持 Idempotency-Key 幂等防重发', async () => {
+    const gm = await opsAdmin('gm_p0_idem', 'OPERATOR')
+    const target = await createPlayer('p0_adm_target')
+    const badSecret = 'secret-wrong-pwd-999'
+
+    const failLogin = await app.inject({ method: 'POST', url: '/api/admin/login', payload: { loginName: 'gm_p0_idem', password: badSecret } })
+    assert.equal(failLogin.statusCode, 401)
+    const audits = (await gm.get('/audit')).json<AdminAuditDTO[]>()
+    const failed = audits.find((entry) => entry.action === 'loginFailed' && entry.admin === 'gm_p0_idem')
+    assert.ok(failed)
+    assert.equal(failed.detail.reason, 'bad_password')
+    assert.ok(!JSON.stringify(failed).includes(badSecret))
+
+    // 非法幂等键拦截
+    const invalidKey = await gm.post('/mails', { title: '测试', body: '内容', playerId: target.id }, { 'idempotency-key': 'not-a-uuid' })
+    assert.deepEqual([invalidKey.statusCode, invalidKey.json().code], [400, 'INVALID_REQUEST_KEY'])
+
+    // 系统邮件幂等重放
+    const mailKey = randomUUID()
+    const mailPayload = { title: '幂等补偿', body: '仅发一次', attachments: { silver: 50 }, playerId: target.id }
+    const mail1 = await gm.post('/mails', mailPayload, { 'idempotency-key': mailKey })
+    const mail2 = await gm.post('/mails', mailPayload, { 'idempotency-key': mailKey })
+    assert.equal(mail1.statusCode, 200, mail1.body)
+    assert.equal(mail2.statusCode, 200, mail2.body)
+    assert.deepEqual(mail2.json(), mail1.json())
+    const mailReuse = await gm.post('/mails', { ...mailPayload, title: '改了标题' }, { 'idempotency-key': mailKey })
+    assert.deepEqual([mailReuse.statusCode, mailReuse.json().code], [409, 'REQUEST_KEY_REUSED'])
+    const { rows: [{ count: mailCount }] } = await db.query<{ count: number }>(
+      'SELECT count(*)::int AS count FROM mails WHERE player_id = $1 AND title = $2', [target.id, '幂等补偿'])
+    assert.equal(mailCount, 1)
+
+    // 玩家资产调整幂等重放
+    const before = (await target.read()).player
+    const adjKey = randomUUID()
+    const adjPayload = { ingot: 50, silver: 200, reason: '幂等测试' }
+    const adj1 = await gm.post(`/players/${target.id}/adjust`, adjPayload, { 'idempotency-key': adjKey })
+    const adj2 = await gm.post(`/players/${target.id}/adjust`, adjPayload, { 'idempotency-key': adjKey })
+    assert.equal(adj1.statusCode, 200, adj1.body)
+    assert.deepEqual(adj2.json(), adj1.json())
+    const after = (await target.read()).player
+    assert.equal(after.goldIngot, before.goldIngot + 50)
+    assert.equal(after.silver, before.silver + 200)
+    const adjReuse = await gm.post(`/players/${target.id}/adjust`, { ...adjPayload, ingot: 80 }, { 'idempotency-key': adjKey })
+    assert.deepEqual([adjReuse.statusCode, adjReuse.json().code], [409, 'REQUEST_KEY_REUSED'])
+  })
+
+  it('P0 WebSocket 单账号最大并发连接数上限', async () => {
+    const actor = await createPlayer('p0_ws_cap')
+    const sockets: WebSocket[] = []
+    try {
+      for (let i = 0; i < 5; i++) sockets.push(await actor.connect())
+      // 第 6 条连接应在握手阶段被拦截
+      let rejected = false
+      try {
+        const extra = await actor.connect()
+        extra.close()
+      } catch {
+        rejected = true
+      }
+      assert.equal(rejected, true)
+    } finally {
+      for (const socket of sockets) socket.close()
+    }
+  })
 })
 
 describe('反向代理后的来访 IP', () => {
@@ -2550,6 +2844,50 @@ describe('反向代理后的来访 IP', () => {
       assert.equal((await login('198.51.100.1')).statusCode, 200)
       assert.equal((await login('198.51.100.1')).statusCode, 429)
       assert.equal((await login('198.51.100.2')).statusCode, 200)
+    } finally {
+      await app.close()
+    }
+  })
+})
+
+describe('P0 无库基础组件测试', () => {
+  it('requestFingerprint 对不同键顺序的 JSON 生成一致指纹，参数变化则指纹不同', () => {
+    const a = requestFingerprint('POST', '/api/admin/mails', { title: 'hi', attachments: { silver: 1, ingot: 2 } })
+    const b = requestFingerprint('POST', '/api/admin/mails', { attachments: { ingot: 2, silver: 1 }, title: 'hi' })
+    const c = requestFingerprint('POST', '/api/admin/mails', { title: 'hi', attachments: { silver: 1, ingot: 3 } })
+    assert.equal(a, b)
+    assert.notEqual(a, c)
+  })
+
+  it('/healthz 与 /readyz 反映服务存活、数据库连通与停机排空状态', async () => {
+    const app = Fastify()
+    let closing = false
+    let dbOk = true
+    const fakePool = {
+      totalCount: 2, idleCount: 1, waitingCount: 0,
+      query: async () => {
+        if (!dbOk) throw new Error('db down')
+        return { rows: [{ '?column?': 1 }] }
+      },
+    } as unknown as pg.Pool
+    registerHealth(app, fakePool, () => closing)
+    try {
+      const h = await app.inject({ method: 'GET', url: '/healthz' })
+      assert.equal(h.statusCode, 200)
+      assert.equal(h.json().ok, true)
+
+      const r1 = await app.inject({ method: 'GET', url: '/readyz' })
+      assert.equal(r1.statusCode, 200)
+      assert.equal(r1.json().db, 'up')
+
+      dbOk = false
+      const r2 = await app.inject({ method: 'GET', url: '/readyz' })
+      assert.equal(r2.statusCode, 503)
+
+      dbOk = true
+      closing = true
+      const r3 = await app.inject({ method: 'GET', url: '/readyz' })
+      assert.equal(r3.statusCode, 503)
     } finally {
       await app.close()
     }

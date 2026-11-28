@@ -6,8 +6,10 @@ import { registerAdmin } from './admin.ts'
 import { registerAuth } from './auth.ts'
 import { registerChat } from './chat.ts'
 import { CHAT_RULES } from '../../shared/chat.ts'
+import { huashanDay } from '../../shared/huashan.ts'
 import { db } from './db.ts'
 import { registerGame } from './game.ts'
+import { registerHealth } from './health.ts'
 import { GameError, TRUST_PROXY } from './http.ts'
 import { registerRaidLobby } from './raidLobby.ts'
 import { freshRateBoosts } from './rates.ts'
@@ -16,11 +18,23 @@ import { registerRooms } from './rooms.ts'
 const origin = new URL(process.env.APP_ORIGIN || 'http://localhost:5173')
 const app = Fastify({ logger: true, bodyLimit: 16_384, trustProxy: TRUST_PROXY })
 await app.register(cookie)
-await app.register(rateLimit, { global: false })
+const rateLimitDisabled = process.env.DISABLE_RATE_LIMIT === '1'
+const rateLimitMax = Number(process.env.RATE_LIMIT_MAX) > 0 ? Number(process.env.RATE_LIMIT_MAX) : 120
+await app.register(rateLimit, {
+  global: !rateLimitDisabled,
+  max: rateLimitMax,
+  timeWindow: '1 minute',
+  allowList: (request) => request.url === '/healthz' || request.url === '/readyz',
+})
 await app.register(websocket, { options: { maxPayload: 4_096 } })
+
+let closing = false
 
 app.addHook('onRequest', async (request, reply) => {
   reply.header('Cache-Control', 'no-store')
+  reply.header('X-Content-Type-Options', 'nosniff')
+  reply.header('X-Frame-Options', 'DENY')
+  reply.header('Referrer-Policy', 'same-origin')
   if ((request.method !== 'GET' || request.headers.upgrade?.toLowerCase() === 'websocket') && request.headers.origin !== origin.origin) {
     throw new GameError(403, 'ORIGIN_NOT_ALLOWED', '请从游戏页面连接江湖')
   }
@@ -36,6 +50,7 @@ app.setErrorHandler<FastifyError>((error, _request, reply) => {
   return reply.code(500).send({ code: 'SERVER_ERROR', message: '江湖暂时连不上，请稍后再试' })
 })
 
+registerHealth(app, db, () => closing)
 const rooms = registerRooms(app)
 const raid = registerRaidLobby(app, rooms)
 registerAuth(app, origin.protocol === 'https:', rooms.closeSession)
@@ -52,17 +67,61 @@ const onlineSampler = setInterval(() => {
     .catch((error) => app.log.error(error))
 }, 5 * 60_000)
 onlineSampler.unref()
-// 聊天留档 180 天、删除的角色转存 30 天，每 6 小时清一次过期的
-const chatPruner = setInterval(() => {
-  db.query('DELETE FROM chat_messages WHERE created_at < $1', [Date.now() - CHAT_RULES.retentionDays * 86_400_000])
-    .then(() => db.query('DELETE FROM deleted_players WHERE purge_after < $1', [Date.now()]))
+
+// 聊天留档 180 天、删除的角色转存 30 天、幂等回执留 30 天、过期会话与旧冷却记录，每 6 小时清理一次
+const maintenancePruner = setInterval(() => {
+  const now = Date.now()
+  db.query('DELETE FROM chat_messages WHERE created_at < $1', [now - CHAT_RULES.retentionDays * 86_400_000])
+    .then(() => db.query('DELETE FROM deleted_players WHERE purge_after < $1', [now]))
+    .then(() => db.query("DELETE FROM player_actions WHERE created_at < NOW() - INTERVAL '30 days'"))
+    .then(() => db.query("DELETE FROM admin_actions WHERE created_at < NOW() - INTERVAL '30 days'"))
+    .then(() => db.query('DELETE FROM sessions WHERE expires_at < NOW()'))
+    .then(() => db.query('DELETE FROM admin_sessions WHERE expires_at < NOW()'))
+    .then(() => db.query('DELETE FROM player_activity_limits WHERE day < $1', [huashanDay(now) - 7]))
+    .then(() => db.query('DELETE FROM player_match_cooldowns WHERE last_at < $1', [now - 86_400_000]))
     .catch((error) => app.log.error(error))
 }, 6 * 3_600_000)
-chatPruner.unref()
+maintenancePruner.unref()
+
+app.addHook('preClose', async () => {
+  closing = true
+})
 app.addHook('onClose', async () => {
   clearInterval(onlineSampler)
-  clearInterval(chatPruner)
+  clearInterval(maintenancePruner)
   await db.end()
+})
+
+let shuttingDown = false
+async function shutdown(signal: string) {
+  if (shuttingDown) return
+  shuttingDown = true
+  closing = true
+  app.log.info({ signal }, 'starting graceful shutdown')
+  const forceTimer = setTimeout(() => {
+    app.log.error('graceful shutdown timed out, forcing exit')
+    process.exit(1)
+  }, Number(process.env.SHUTDOWN_TIMEOUT_MS) || 15_000)
+  forceTimer.unref()
+  try {
+    await app.close()
+  } catch (error) {
+    app.log.error(error, 'error during shutdown')
+    process.exitCode = 1
+  } finally {
+    clearTimeout(forceTimer)
+  }
+}
+
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  process.once(signal, () => void shutdown(signal))
+}
+process.on('unhandledRejection', (reason) => {
+  app.log.error({ err: reason }, 'unhandledRejection')
+})
+process.on('uncaughtException', (error) => {
+  app.log.fatal({ err: error }, 'uncaughtException')
+  void shutdown('uncaughtException')
 })
 
 try {
@@ -73,14 +132,12 @@ try {
   await db.query('SELECT 1 FROM admin_accounts, mails, mail_claims, announcements LIMIT 0')
   await db.query('SELECT 1 FROM rate_boosts, shop_goods, shop_purchases, player_activity_days, online_samples LIMIT 0')
   await db.query('SELECT 1 FROM chat_messages, chat_blocks, chat_banned_words, deleted_players LIMIT 0')
+  await db.query('SELECT created_at FROM player_actions LIMIT 0')
+  await db.query('SELECT 1 FROM admin_actions, player_activity_limits, player_match_cooldowns LIMIT 0')
   await freshRateBoosts()
-  await app.listen({ host: '127.0.0.1', port: Number(process.env.PORT || 8080) })
+  await app.listen({ host: process.env.HOST || '127.0.0.1', port: Number(process.env.PORT || 8080) })
 } catch (error) {
   app.log.error(error)
   await app.close()
   process.exitCode = 1
-}
-
-for (const signal of ['SIGINT', 'SIGTERM'] as const) {
-  process.once(signal, () => void app.close())
 }

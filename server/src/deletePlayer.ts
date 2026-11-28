@@ -7,6 +7,44 @@ import { GameError } from './http.ts'
  */
 export const DELETED_KEEP_MS = 30 * 86_400_000
 
+const RESTORE_TABLES = ['players', 'player_items', 'player_skills', 'player_companions', 'player_loadouts'] as const
+type RestoreTable = (typeof RESTORE_TABLES)[number]
+
+interface DeletedSnapshot {
+  player?: Record<string, unknown>
+  items?: Record<string, unknown>[]
+  skills?: Record<string, unknown>[]
+  companions?: Record<string, unknown>[]
+  loadouts?: Record<string, unknown>[]
+}
+
+const quoteIdent = (name: string) => `"${name.replace(/"/g, '""')}"`
+
+/** 读取当前表仍存在的列名，恢复旧快照时仅按列交集写回，兼容后续加列/删列 */
+async function tableColumns(client: PoolClient, table: RestoreTable) {
+  const { rows } = await client.query<{ attname: string }>(
+    `SELECT attname FROM pg_attribute
+     WHERE attrelid = $1::regclass AND attnum > 0 AND NOT attisdropped
+     ORDER BY attnum`, [table])
+  return rows.map((r) => r.attname)
+}
+
+function stripUniqueArtifactsFromLoadout(row: Record<string, unknown>, uniqueArtifacts: Set<string>): Record<string, unknown> {
+  const preset = row.preset
+  if (!preset || typeof preset !== 'object' || Array.isArray(preset)) return row
+  const copy = { ...(preset as Record<string, unknown>) }
+  if (typeof copy.weaponId === 'string' && uniqueArtifacts.has(copy.weaponId)) {
+    copy.weaponId = null
+  }
+  if (copy.companionWeapons && typeof copy.companionWeapons === 'object' && !Array.isArray(copy.companionWeapons)) {
+    const filtered = Object.entries(copy.companionWeapons as Record<string, unknown>)
+      .filter(([, weaponId]) => !(typeof weaponId === 'string' && uniqueArtifacts.has(weaponId)))
+    if (filtered.length) copy.companionWeapons = Object.fromEntries(filtered)
+    else delete copy.companionWeapons
+  }
+  return { ...row, preset: copy }
+}
+
 /** 转存并删除；返回被删角色的 ID 与名号 */
 export async function archiveAndDeletePlayer(client: PoolClient, playerId: string, deletedBy: string, now: number) {
   const { rows: [archived] } = await client.query<{ id: string; nickname: string }>(`
@@ -29,23 +67,71 @@ export async function archiveAndDeletePlayer(client: PoolClient, playerId: strin
   return archived
 }
 
-/** 恢复转存的角色：账号此刻没有角色、名号没被别人占才行；共修、榜单等随删除清掉的不再回来 */
+/** 恢复转存的角色：账号此刻没有角色、名号没被别人占才行；共修、榜单、全服唯一真品等随删除清掉的不再回来 */
 export async function restoreDeletedPlayer(client: PoolClient, id: string, now: number) {
-  const { rows: [row] } = await client.query<{ account_id: string; nickname: string; purge_after: string; restored_at: string | null }>(
-    'SELECT account_id, nickname, purge_after, restored_at FROM deleted_players WHERE id = $1 FOR UPDATE', [id])
-  if (!row || row.restored_at !== null || Number(row.purge_after) <= now) throw new GameError(404, 'DELETED_PLAYER_NOT_FOUND', '找不到这个已删除的角色，或已恢复、已过保留期')
+  const { rows: [row] } = await client.query<{
+    account_id: string; nickname: string; purge_after: string; restored_at: string | null; snapshot: DeletedSnapshot
+  }>('SELECT account_id, nickname, purge_after, restored_at, snapshot FROM deleted_players WHERE id = $1 FOR UPDATE', [id])
+  if (!row || row.restored_at !== null || Number(row.purge_after) <= now) {
+    throw new GameError(404, 'DELETED_PLAYER_NOT_FOUND', '找不到这个已删除的角色，或已恢复、已过保留期')
+  }
   await client.query('SELECT id FROM accounts WHERE id = $1 FOR UPDATE', [row.account_id])
   const { rowCount: hasPlayer } = await client.query('SELECT 1 FROM players WHERE account_id = $1', [row.account_id])
   if (hasPlayer) throw new GameError(409, 'ACCOUNT_HAS_PLAYER', '这个账号已经新建了角色，不能再恢复旧角色')
   const { rowCount: taken } = await client.query('SELECT 1 FROM players WHERE nickname = $1', [row.nickname])
   if (taken) throw new GameError(409, 'NICKNAME_TAKEN', '这个名号已被别的角色占用')
-  await client.query(`INSERT INTO players SELECT r.* FROM deleted_players d,
-    jsonb_populate_record(NULL::players, d.snapshot->'player' || '{"co_cultivation_id": null}') r WHERE d.id = $1`, [id])
-  for (const table of ['player_items', 'player_skills', 'player_companions', 'player_loadouts']) {
-    const key = table.slice('player_'.length)
-    await client.query(`INSERT INTO ${table} SELECT r.* FROM deleted_players d, jsonb_populate_recordset(NULL::${table}, d.snapshot->'${key}') r
-      WHERE d.id = $1`, [id])
+
+  // 剔除全服唯一真品（如真·绿玉打狗棒），防止触发唯一索引冲突（23505）或与 unique_artifacts 归属双轨分裂
+  const { rows: artifactRows } = await client.query<{ item_id: string }>('SELECT item_id FROM unique_artifacts')
+  const uniqueArtifacts = new Set<string>(['dagou_stick_true', ...artifactRows.map((entry) => entry.item_id)])
+
+  const snapshot = row.snapshot ?? {}
+  if (!snapshot.player || typeof snapshot.player !== 'object' || Array.isArray(snapshot.player)) {
+    throw new GameError(500, 'INVALID_SNAPSHOT', '已删除角色的存档快照已损坏')
   }
+  const playerRecord: Record<string, unknown> = { ...snapshot.player, co_cultivation_id: null }
+  const playerCols = (await tableColumns(client, 'players')).filter((col) => Object.hasOwn(playerRecord, col))
+  if (!playerCols.length) throw new GameError(500, 'INVALID_SNAPSHOT', '已删除角色的存档快照已损坏')
+  await client.query(
+    `INSERT INTO players (${playerCols.map(quoteIdent).join(', ')})
+     SELECT ${playerCols.map((col) => `r.${quoteIdent(col)}`).join(', ')}
+     FROM jsonb_populate_record(NULL::players, $1::jsonb) r`,
+    [JSON.stringify(playerRecord)])
+
+  const rawItems = Array.isArray(snapshot.items) ? snapshot.items : []
+  const items = rawItems.filter((item) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return false
+    const itemId = item.item_id
+    return !(typeof itemId === 'string' && uniqueArtifacts.has(itemId))
+  })
+  const rawLoadouts = Array.isArray(snapshot.loadouts) ? snapshot.loadouts : []
+  const loadouts = rawLoadouts
+    .filter((entry): entry is Record<string, unknown> => !!entry && typeof entry === 'object' && !Array.isArray(entry))
+    .map((entry) => stripUniqueArtifactsFromLoadout(entry, uniqueArtifacts))
+
+  const childTables: { table: Exclude<RestoreTable, 'players'>; rows: Record<string, unknown>[] }[] = [
+    { table: 'player_items', rows: items },
+    { table: 'player_skills', rows: Array.isArray(snapshot.skills) ? snapshot.skills : [] },
+    { table: 'player_companions', rows: Array.isArray(snapshot.companions) ? snapshot.companions : [] },
+    { table: 'player_loadouts', rows: loadouts },
+  ]
+  for (const { table, rows } of childTables) {
+    if (!rows.length) continue
+    const presentKeys = new Set<string>()
+    for (const entry of rows) {
+      if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+        for (const key of Object.keys(entry)) presentKeys.add(key)
+      }
+    }
+    const cols = (await tableColumns(client, table)).filter((col) => presentKeys.has(col))
+    if (!cols.length) continue
+    await client.query(
+      `INSERT INTO ${table} (${cols.map(quoteIdent).join(', ')})
+       SELECT ${cols.map((col) => `r.${quoteIdent(col)}`).join(', ')}
+       FROM jsonb_populate_recordset(NULL::${table}, $1::jsonb) r`,
+      [JSON.stringify(rows)])
+  }
+
   await client.query('UPDATE deleted_players SET restored_at = $2 WHERE id = $1', [id, now])
   return { accountId: row.account_id, nickname: row.nickname }
 }
