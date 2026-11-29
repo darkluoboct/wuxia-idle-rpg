@@ -1,0 +1,44 @@
+# 版本控制与 CI
+.git/
+.github/
+.gitignore
+
+# 依赖与构建缓存
+**/node_modules/
+.pnpm-store/
+**/dist/
+**/dist-ssr/
+**/*.tsbuildinfo
+frontend/src/assets/_optimized/
+
+# 测试与本地临时输出
+output/
+*.log
+npm-debug.log*
+pnpm-debug.log*
+yarn-error.log*
+
+# 文档与非运行时文件
+docs/
+README.md
+LICENSE
+
+# 环境变量、密钥与备份（严禁打入镜像）
+.env
+.env.*
+!**/.env.example
+deploy/certs/*.pem
+deploy/certs/*.key
+deploy/certs/*.crt
+backups/
+*.dump
+*.sql.gz
+
+# 编辑器与系统文件
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+.workbuddy/
+.claude/

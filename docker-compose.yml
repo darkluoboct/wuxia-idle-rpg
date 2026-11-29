@@ -1,0 +1,153 @@
+name: wuxia
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-wuxia}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-wuxia_change_me}
+      POSTGRES_DB: ${POSTGRES_DB:-wuxia}
+      TZ: ${TZ:-Asia/Shanghai}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    # 生产环境不暴露数据库端口到宿主机；本地排查可临时取消下方注释：
+    # ports:
+    #   - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-wuxia} -d $${POSTGRES_DB:-wuxia}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - wuxia_net
+
+  migrate:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    image: wuxia-server:${WUXIA_VERSION:-local}
+    command: ["node", "src/migrate.ts"]
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-wuxia}:${POSTGRES_PASSWORD:-wuxia_change_me}@postgres:5432/${POSTGRES_DB:-wuxia}
+    healthcheck:
+      disable: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - wuxia_net
+
+  server:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    image: wuxia-server:${WUXIA_VERSION:-local}
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 20s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 8080
+      DATABASE_URL: postgresql://${POSTGRES_USER:-wuxia}:${POSTGRES_PASSWORD:-wuxia_change_me}@postgres:5432/${POSTGRES_DB:-wuxia}
+      APP_ORIGIN: ${APP_ORIGIN:-https://localhost}
+      TRUST_PROXY: ${TRUST_PROXY:-loopback,uniquelocal}
+      PG_POOL_MAX: ${PG_POOL_MAX:-25}
+      RATE_LIMIT_MAX: ${RATE_LIMIT_MAX:-120}
+      SHUTDOWN_TIMEOUT_MS: ${SHUTDOWN_TIMEOUT_MS:-15000}
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:8080/readyz').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - wuxia_net
+
+  nginx:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.web
+    image: wuxia-web:${WUXIA_VERSION:-local}
+    restart: unless-stopped
+    depends_on:
+      server:
+        condition: service_healthy
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      - ./deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ${TLS_CERT_DIR:-./deploy/certs}:/etc/nginx/certs:ro
+      - certbot_webroot:/var/www/certbot:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/nginx-health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      - wuxia_net
+
+  backup:
+    image: postgres:16-alpine
+    profiles: ["backup"]
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGPORT: 5432
+      PGUSER: ${POSTGRES_USER:-wuxia}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-wuxia_change_me}
+      PGDATABASE: ${POSTGRES_DB:-wuxia}
+      TZ: ${TZ:-Asia/Shanghai}
+      BACKUP_DIR: /backups
+      BACKUP_PREFIX: ${POSTGRES_DB:-wuxia}
+      BACKUP_CRON: ${BACKUP_CRON:-0 3 * * *}
+      BACKUP_ON_START: ${BACKUP_ON_START:-0}
+      BACKUP_RETENTION_DAILY: ${BACKUP_RETENTION_DAILY:-7}
+      BACKUP_RETENTION_WEEKLY: ${BACKUP_RETENTION_WEEKLY:-4}
+      BACKUP_RETENTION_MONTHLY: ${BACKUP_RETENTION_MONTHLY:-3}
+    volumes:
+      - ./scripts/backup:/scripts:ro
+      - pg_backups:/backups
+    entrypoint: ["/bin/sh"]
+    command: ["/scripts/cron-backup.sh"]
+    networks:
+      - wuxia_net
+
+volumes:
+  pg_data:
+  pg_backups:
+  certbot_webroot:
+
+networks:
+  wuxia_net:
+    driver: bridge

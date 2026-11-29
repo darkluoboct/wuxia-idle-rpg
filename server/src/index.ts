@@ -15,8 +15,37 @@ import { registerRaidLobby } from './raidLobby.ts'
 import { freshRateBoosts } from './rates.ts'
 import { registerRooms } from './rooms.ts'
 
-const origin = new URL(process.env.APP_ORIGIN || 'http://localhost:5173')
+const isProduction = process.env.NODE_ENV === 'production'
+const databaseUrl = process.env.DATABASE_URL?.trim()
+const rawOrigin = process.env.APP_ORIGIN?.trim()
+if (!databaseUrl || (isProduction && !rawOrigin)) {
+  const missing = [!databaseUrl && 'DATABASE_URL', isProduction && !rawOrigin && 'APP_ORIGIN'].filter(Boolean)
+  console.error(`启动失败：缺少必需环境变量 ${missing.join(', ')}`)
+  process.exit(1)
+}
+
+let origin: URL
+try {
+  origin = new URL(rawOrigin || 'http://localhost:5173')
+  if (origin.protocol !== 'http:' && origin.protocol !== 'https:') {
+    throw new Error('仅支持 http 或 https 协议')
+  }
+} catch (error) {
+  console.error(`启动失败：APP_ORIGIN 无效（${error instanceof Error ? error.message : String(error)}）`)
+  process.exit(1)
+}
+
+const host = process.env.HOST?.trim() || '127.0.0.1'
+const port = Number(process.env.PORT || 8080)
+if (!Number.isInteger(port) || port < 1 || port > 65535) {
+  console.error(`启动失败：PORT 无效（${process.env.PORT}）`)
+  process.exit(1)
+}
+
 const app = Fastify({ logger: true, bodyLimit: 16_384, trustProxy: TRUST_PROXY })
+if (isProduction && origin.protocol !== 'https:') {
+  app.log.warn({ appOrigin: origin.origin }, '生产环境建议使用 https 协议的 APP_ORIGIN，否则登录 Cookie 不会启用 Secure 属性')
+}
 await app.register(cookie)
 const rateLimitDisabled = process.env.DISABLE_RATE_LIMIT === '1'
 const rateLimitMax = Number(process.env.RATE_LIMIT_MAX) > 0 ? Number(process.env.RATE_LIMIT_MAX) : 120
@@ -135,7 +164,7 @@ try {
   await db.query('SELECT created_at FROM player_actions LIMIT 0')
   await db.query('SELECT 1 FROM admin_actions, player_activity_limits, player_match_cooldowns LIMIT 0')
   await freshRateBoosts()
-  await app.listen({ host: process.env.HOST || '127.0.0.1', port: Number(process.env.PORT || 8080) })
+  await app.listen({ host, port })
 } catch (error) {
   app.log.error(error)
   await app.close()
