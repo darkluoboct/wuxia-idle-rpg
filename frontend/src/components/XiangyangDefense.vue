@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, ref, watch } from 'vue'
 import { useGameStore } from '@/stores/gameStore'
+import { useGameClock } from '@/composables/useGameClock'
 import WorkbenchDialog from './WorkbenchDialog.vue'
 import { SKILLS } from '@/config/gameData'
 import { STANCE_META } from '@/config/uiMeta'
@@ -11,8 +12,8 @@ import {
 
 /** 襄阳守卫战（docs/20）：本周战况、军令与值守、出战与演练、城头战报、收兵后领赏 */
 const store = useGameStore()
+const gameClock = useGameClock()
 const board = computed(() => store.xiangyangBoard)
-const now = ref(Date.now())
 const drillGate = ref<XiangyangGateId>('EAST')
 const drillWave = ref(1)
 const busy = computed(() => store.isBattlePlaying || store.onlineActionBusy)
@@ -23,7 +24,7 @@ const drumPercent = XIANGYANG_DRUM_BONUS * 100
 const orderHours = XIANGYANG_ORDER_MS / 3_600_000
 
 function span(until: number) {
-  const minutes = Math.floor(Math.max(0, until - now.value) / 60_000)
+  const minutes = Math.floor(Math.max(0, until - store.worldTime) / 60_000)
   if (minutes >= 24 * 60) return `${Math.floor(minutes / 1440)} 天 ${Math.floor(minutes % 1440 / 60)} 小时`
   if (minutes >= 60) return `${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分`
   return `${minutes} 分`
@@ -41,19 +42,26 @@ function sortieBlock(id: XiangyangGateId) {
 }
 const outerSkill = computed(() => SKILLS[store.currentLoadout.outerSkillId ?? '']?.name)
 
-// 每半分钟刷新一次战况；擂鼓起落、军令送到、值守出战的时刻也刷新
-const poll = setInterval(() => void store.refreshXiangyang(), 30_000)
-const tick = setInterval(() => { now.value = Date.now() }, 1000)
+// 复用 store.worldTime 消除独立 1s 定时器；仅在页面可见时每半分钟刷新，切后台暂停
+let poll: ReturnType<typeof setInterval> | undefined
+function stopPoll() {
+  if (poll !== undefined) {
+    clearInterval(poll)
+    poll = undefined
+  }
+}
+watch(() => gameClock.isPageVisible, (isVisible) => {
+  stopPoll()
+  if (!isVisible) return
+  void store.refreshXiangyang()
+  poll = setInterval(() => void store.refreshXiangyang(), 30_000)
+}, { immediate: true })
 const nextFlip = computed(() => Math.min(...[drum.value?.active ? drum.value.closesAt : drum.value?.opensAt, orders.value?.nextAt, post.value?.nextAutoAt, war.value?.closesAt]
   .filter((at): at is number => typeof at === 'number')))
-watch(() => now.value >= nextFlip.value, (flipped) => {
-  if (flipped) void store.refreshXiangyang()
+watch(() => store.worldTime >= nextFlip.value, (flipped) => {
+  if (flipped && gameClock.isPageVisible) void store.refreshXiangyang()
 })
-void store.refreshXiangyang()
-onScopeDispose(() => {
-  clearInterval(tick)
-  clearInterval(poll)
-})
+onScopeDispose(stopPoll)
 </script>
 
 <template>

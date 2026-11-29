@@ -285,10 +285,32 @@ export function useLocalGame({ battle, companions, world, market, artifacts, sta
     showToast('读档成功，欢迎回到江湖', 'gold')
   }
 
+  let saveDirty = false
+  let saveTimer: ReturnType<typeof setTimeout> | null = null
+
   function saveNow() {
     if (!IS_MOCK_MODE || !gameMode.value) return
+    saveDirty = false
+    if (saveTimer) {
+      clearTimeout(saveTimer)
+      saveTimer = null
+    }
     const data = snapshot()
     if (writeSave(data)) savedGame.value = savePreview(data, Date.now())
+  }
+
+  function flushDirtySave() {
+    if (saveDirty) saveNow()
+  }
+
+  function scheduleSave(delayMs = 1_200) {
+    if (!IS_MOCK_MODE || !LOCAL_SAVE_ENABLED || !gameMode.value) return
+    saveDirty = true
+    if (saveTimer) return
+    saveTimer = setTimeout(() => {
+      saveTimer = null
+      flushDirtySave()
+    }, delayMs)
   }
 
   /** 回到开局界面（先存档；可“继续”回来） */
@@ -302,24 +324,81 @@ export function useLocalGame({ battle, companions, world, market, artifacts, sta
 
   function deleteSave() {
     if (!IS_MOCK_MODE) return
+    saveDirty = false
+    if (saveTimer) {
+      clearTimeout(saveTimer)
+      saveTimer = null
+    }
     clearSave()
     savedGame.value = null
   }
 
   if (IS_MOCK_MODE && LOCAL_SAVE_ENABLED) {
-    let saveTimer: ReturnType<typeof setTimeout> | null = null
+    // 仅监听浅层关键状态指纹（不启用 deep: true，避免高频全树遍历与每 5 秒全量序列化）
     watch(
-      snapshot,
-      () => {
-        if (saveTimer) clearTimeout(saveTimer)
-        if (gameMode.value) saveTimer = setTimeout(saveNow, 800)
-      },
-      { deep: true }
+      () => [
+        gameMode.value,
+        isMidnightTheme.value,
+        player.value.id,
+        player.value.level,
+        player.value.realmTier,
+        player.value.realmStage,
+        player.value.currentSectId,
+        player.value.sectRank,
+        player.value.sectContribution,
+        player.value.currentMapId,
+        player.value.maxChapterId,
+        player.value.silver,
+        player.value.goldIngot,
+        player.value.lastSettleAt,
+        player.value.idleOff,
+        player.value.activePresetIdx,
+        player.value.trial.maxStageId,
+        player.value.trial.selectedStageId,
+        player.value.trial.rewardedStageIds.length,
+        ownedItemIds.value.length,
+        openedAcupointIds.value.length,
+        claimedNodeIds.value.length,
+        resolvedAdventureIds.value.length,
+        storyFlags.value.length,
+        adventureQueue.value.length,
+        pendingAdventureId.value,
+        furnaceResidue.value,
+        gachaHistory.value.length,
+        localStalls.value.length,
+        innDay.value,
+        logs.value[0]?.id,
+        Object.keys(learnedSkills.value).length,
+        Object.values(learnedSkills.value).reduce((sum, lv) => sum + lv, 0),
+        Object.values(pillInventory.value).reduce((sum, count) => sum + count, 0),
+        Object.values(herbInventory.value).reduce((sum, count) => sum + count, 0),
+        Object.values(companionAffinity.value).reduce((sum, entry) => sum + entry.affinity + (entry.recruited ? 1 : 0) + (entry.taught ? 1 : 0), 0),
+        JSON.stringify(presets.value[player.value.activePresetIdx]),
+      ],
+      () => scheduleSave(1_200),
     )
-    if (typeof window !== 'undefined') window.addEventListener('beforeunload', saveNow)
+    const idleFlushTimer = setInterval(() => {
+      if (typeof document === 'undefined' || !document.hidden) flushDirtySave()
+    }, 30_000)
+    const onVisibility = () => {
+      if (typeof document !== 'undefined' && document.hidden) flushDirtySave()
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('beforeunload', saveNow)
+      window.addEventListener('pagehide', saveNow)
+    }
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility)
     onScopeDispose(() => {
-      if (saveTimer) clearTimeout(saveTimer)
-      if (typeof window !== 'undefined') window.removeEventListener('beforeunload', saveNow)
+      if (saveTimer) {
+        clearTimeout(saveTimer)
+        saveTimer = null
+      }
+      clearInterval(idleFlushTimer)
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('beforeunload', saveNow)
+        window.removeEventListener('pagehide', saveNow)
+      }
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility)
     })
   }
 
@@ -400,6 +479,7 @@ export function useLocalGame({ battle, companions, world, market, artifacts, sta
       if (!gameMode.value || !clock.isPageVisible || now - previous < 5_000) return
       const tickQi = Math.max(8, Math.round(effectiveQiPerHour.value / 720))
       player.value.qiExp += tickQi
+      saveDirty = true
     }, { flush: 'sync' })
   }
 

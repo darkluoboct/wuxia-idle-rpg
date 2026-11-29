@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, onUnmounted, reactive, ref, watch } from 'vue'
 import { useGameStore } from '@/stores/gameStore'
+import { useGameClock } from '@/composables/useGameClock'
 import { TIER_META } from '@/config/uiMeta'
 import type { StallListingDTO } from '@/network/protocol'
 import { STALL, stallFee, stallGoods, stallTax } from '../../../shared/stalls.ts'
@@ -52,13 +53,22 @@ function list() {
 const wanted = reactive<Record<string, number>>({})
 const amount = (entry: StallListingDTO) => entry.system ? entry.qty : Math.min(entry.qty, Math.max(1, Math.floor(wanted[entry.id] ?? 1)))
 
-// 进鬼市先看一次摊，停留期间每半分钟刷新，看得到别人新摆的货
+// 进鬼市先看一次摊，仅在页面可见时每半分钟刷新，后台自动暂停
+const gameClock = useGameClock()
 let timer: ReturnType<typeof setInterval> | undefined
-onMounted(() => {
+function stopPoll() {
+  if (timer !== undefined) {
+    clearInterval(timer)
+    timer = undefined
+  }
+}
+watch(() => gameClock.isPageVisible, (isVisible) => {
+  stopPoll()
+  if (!isVisible) return
   void store.refreshStalls()
   timer = setInterval(() => void store.refreshStalls(), 30_000)
-})
-onUnmounted(() => clearInterval(timer))
+}, { immediate: true })
+onUnmounted(stopPoll)
 </script>
 
 <template>

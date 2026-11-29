@@ -48,6 +48,12 @@ const animClass = computed(() => {
   return ''
 })
 
+/** 通过奇偶类切换重触发 CSS 关键帧动画，避免 :key 变更导致每帧卸载重建 DOM 与 SVG */
+const animClasses = computed(() => {
+  if (!animClass.value) return ''
+  return (props.animKey ?? 0) % 2 === 1 ? [animClass.value, 'is-anim-alt'] : animClass.value
+})
+
 const popupClass = computed(() => {
   if (!props.popup) return ''
   if (props.popup.category === 'dodge') return 'text-jade text-lg'
@@ -101,7 +107,7 @@ const verticalName = computed(() => {
         </svg>
       </template>
 
-      <div :key="animClass ? animKey : 'idle'" class="relative flex h-full items-end justify-center" :class="animClass">
+      <div class="relative flex h-full items-end justify-center" :class="animClasses">
         <div class="h-full" :class="[isEnemy ? '[transform:scaleX(-1)]' : '', pose === 'sit' ? 'anim-breathe' : '']">
           <img v-if="avatarId" :src="size === 'lg' ? PLAYER_AVATARS[avatarId].image : PLAYER_AVATARS[avatarId].thumbnail" alt="" class="h-full w-auto object-contain" />
           <InkFigure v-else :style-type="styleType" :pose="pose ?? 'stand'" :name="name" :portrait-id="portraitId" :image-size="size === 'lg' ? 'full' : 'thumb'" />
@@ -157,3 +163,25 @@ const verticalName = computed(() => {
     </div>
   </div>
 </template>
+
+<style scoped>
+@keyframes lungeAllyAlt {
+  0% { transform: translateX(0); }
+  35% { transform: translateX(1.1rem) scale(1.04); }
+  100% { transform: translateX(0); }
+}
+@keyframes lungeEnemyAlt {
+  0% { transform: translateX(0); }
+  35% { transform: translateX(-1.1rem) scale(1.04); }
+  100% { transform: translateX(0); }
+}
+@keyframes hitShakeAlt {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-0.35rem); }
+  45% { transform: translateX(0.35rem); }
+  70% { transform: translateX(-0.2rem); }
+}
+.anim-lunge-ally.is-anim-alt { animation: lungeAllyAlt 0.45s cubic-bezier(0.22, 1, 0.36, 1); }
+.anim-lunge-enemy.is-anim-alt { animation: lungeEnemyAlt 0.45s cubic-bezier(0.22, 1, 0.36, 1); }
+.anim-hit.is-anim-alt { animation: hitShakeAlt 0.38s ease-in-out; }
+</style>

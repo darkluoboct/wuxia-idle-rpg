@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { useGameStore } from '@/stores/gameStore'
+import { useGameClock } from '@/composables/useGameClock'
 import { TIER_META } from '@/config/uiMeta'
 import WorkbenchDialog from './WorkbenchDialog.vue'
 import ItemIcon from './ItemIcon.vue'
@@ -51,13 +52,22 @@ const bidLabel = computed(() => {
   return lot.value.leading ? `加码到 ${maxPrice.value}` : `出价，心理价 ${maxPrice.value}`
 })
 
-// 进鬼市先取一次暗拍榜，停留期间每半分钟刷新，看得到别人加价
+// 进鬼市先取一次暗拍榜，仅在页面可见时每半分钟刷新，后台自动暂停
+const gameClock = useGameClock()
 let timer: ReturnType<typeof setInterval> | undefined
-onMounted(() => {
+function stopPoll() {
+  if (timer !== undefined) {
+    clearInterval(timer)
+    timer = undefined
+  }
+}
+watch(() => gameClock.isPageVisible, (isVisible) => {
+  stopPoll()
+  if (!isVisible) return
   void store.refreshAuction()
   timer = setInterval(() => void store.refreshAuction(), 30_000)
-})
-onUnmounted(() => clearInterval(timer))
+}, { immediate: true })
+onUnmounted(stopPoll)
 </script>
 
 <template>

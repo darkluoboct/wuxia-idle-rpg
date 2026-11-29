@@ -19,12 +19,28 @@ import { sectEquipmentSetOf } from '../../../shared/sectEquipment.ts'
 import { trialAffixLabel, trialAffixQuality, trialSetOf } from '../../../shared/trialStages.ts'
 import type { StageKey } from '../../../shared/stageScripts.ts'
 import { usePlayerStore } from './playerStore'
-import { useInterfacePrefs } from './interfacePrefs'
+import { readPreference, useInterfacePrefs } from './interfacePrefs'
 import { useGameClock } from '@/composables/useGameClock'
 
 export type MainTab = 'CULTIVATE' | 'JIANGHU' | 'ARSENAL' | 'SECT' | 'MARKET'
 
 export type ToastTone = 'info' | 'gold' | 'danger'
+
+export type BattleSpeed = 1 | 2 | 3
+export const BATTLE_SPEEDS: readonly BattleSpeed[] = [1, 2, 3]
+
+/** 各日志频道独立保底上限，避免高频战报冲掉修行、奇遇与江湖记录 */
+export const LOG_CHANNEL_CAPS: Record<GameLogEntry['channel'], number> = {
+  BATTLE: 60,
+  CULTIVATE: 40,
+  ADVENTURE: 40,
+  JIANGHU: 40,
+}
+
+function readBattleSpeed(): BattleSpeed {
+  const saved = Number(readPreference('battleSpeed'))
+  return saved === 2 || saved === 3 ? saved : 1
+}
 
 export const SHICHEN_LABELS = ['子时·夜半', '寅时·平旦', '辰时·烟雨', '午时·日正', '申时·斜阳', '戌时·黄昏']
 
@@ -49,6 +65,17 @@ export const useGameUiStore = defineStore('wuxiaUi', () => {
 
   // 主题与响应式抽屉状态（默认启动采用燕云玄墨深色护眼主题）
   const { isMidnightTheme } = storeToRefs(useInterfacePrefs())
+  const battleSpeed = ref<BattleSpeed>(readBattleSpeed())
+  const isBattlePaused = ref(false)
+  watch(battleSpeed, (speed) => {
+    try { localStorage.setItem('wuxia.battleSpeed', String(speed)) } catch { /* 忽略隐私模式写入限制 */ }
+  }, { flush: 'sync' })
+  function setBattleSpeed(speed: BattleSpeed) {
+    battleSpeed.value = speed
+  }
+  function toggleBattlePause(force?: boolean) {
+    isBattlePaused.value = force ?? !isBattlePaused.value
+  }
   const activeTab = ref<MainTab>('CULTIVATE')
   const jianghuTab = ref<'STORY' | 'TRIAL' | 'MAPS' | 'RAID' | 'XIANGYANG' | 'BOUNTY'>('TRIAL')
   const bountyTargetId = ref<string>()
@@ -135,7 +162,16 @@ export const useGameUiStore = defineStore('wuxiaUi', () => {
       segments,
       ...(round === undefined ? {} : { round }),
     })
-    if (logs.value.length > 80) logs.value.pop()
+    const cap = LOG_CHANNEL_CAPS[channel]
+    let seen = 0
+    for (let i = 0; i < logs.value.length; i++) {
+      if (logs.value[i].channel !== channel) continue
+      seen += 1
+      if (seen > cap) {
+        logs.value.splice(i, 1)
+        i -= 1
+      }
+    }
   }
 
   function toggleTheme(forceMidnight?: boolean) {
@@ -218,6 +254,10 @@ export const useGameUiStore = defineStore('wuxiaUi', () => {
     confirmDialog,
     toasts,
     isMidnightTheme,
+    battleSpeed,
+    isBattlePaused,
+    setBattleSpeed,
+    toggleBattlePause,
     logs,
     toggleTheme,
     arsenalTab,

@@ -3,7 +3,6 @@ import { defineConfig, searchForWorkspaceRoot, type Plugin } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import tailwindcss from '@tailwindcss/vite'
 import path from 'node:path'
-import { execFileSync } from 'node:child_process'
 
 const gameServer = process.env.WUXIA_GAME_SERVER ?? 'http://127.0.0.1:8080'
 
@@ -22,10 +21,9 @@ const guestEntry: Plugin = {
   },
 }
 
-export default defineConfig(({ mode, command, isPreview }) => {
+export default defineConfig(({ mode, command }) => {
   const guest = mode === 'guest'
   const online = command === 'build' && mode === 'online'
-  if (!isPreview) execFileSync(process.execPath, [path.resolve(__dirname, '../scripts/optimize_assets.mjs')], { stdio: 'inherit' })
   return {
   plugins: [vue(), tailwindcss(), guest && guestEntry],
   resolve: {

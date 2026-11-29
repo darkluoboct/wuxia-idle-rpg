@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, onMounted, onUnmounted } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { useGameStore } from '@/stores/gameStore'
+import { useGameClock } from '@/composables/useGameClock'
 import { COOP_RAIDS, ITEMS, PILL_RECIPES } from '@/config/gameData'
 import { EQUIP_SLOT_META, TIER_META } from '@/config/uiMeta'
 import { arenaDay, arenaWindow, DAGOU_STAFF, isArenaDay, nextArenaDay } from '../../../shared/artifacts.ts'
@@ -41,18 +42,27 @@ function source(id: string) {
   return '出处待考'
 }
 const registry = computed(() => (store.artifactBoard?.registry ?? []).map(({ itemId, holders }) => ({
-  item: ITEMS[itemId], holders, owned: store.ownedItemIds.includes(itemId),
+  item: ITEMS[itemId], holders, owned: store.ownedItemIds.includes(itemId), sourceLabel: source(itemId),
 })))
 
 const visible = computed(() => registry.value.filter((entry) => filter.value === '全部' || entry.owned === (filter.value === '已拥有')))
 
-// 进兵器谱先取一次，停留期间每半分钟刷新，看得到擂台易主
+// 进兵器谱先取一次，停留期间仅在页面可见时每半分钟刷新，切到后台自动暂停
+const gameClock = useGameClock()
 let timer: ReturnType<typeof setInterval> | undefined
-onMounted(() => {
+function stopPoll() {
+  if (timer !== undefined) {
+    clearInterval(timer)
+    timer = undefined
+  }
+}
+watch(() => gameClock.isPageVisible, (isVisible) => {
+  stopPoll()
+  if (!isVisible) return
   void store.refreshArtifacts()
   timer = setInterval(() => void store.refreshArtifacts(), 30_000)
-})
-onUnmounted(() => clearInterval(timer))
+}, { immediate: true })
+onUnmounted(stopPoll)
 </script>
 
 <template>
@@ -132,7 +142,7 @@ onUnmounted(() => clearInterval(timer))
           <ItemIcon :item-id="entry.item.id" />
           <span class="min-w-0 flex-1">
             <span class="tier-text block truncate text-sm font-bold">{{ entry.item.name }}</span>
-            <span class="block text-xs text-ink3">{{ EQUIP_SLOT_META[entry.item.slot].label }}{{ entry.owned ? ' · 你已拥有' : '' }} · {{ source(entry.item.id) }}</span>
+            <span class="block text-xs text-ink3">{{ EQUIP_SLOT_META[entry.item.slot].label }}{{ entry.owned ? ' · 你已拥有' : '' }} · {{ entry.sourceLabel }}</span>
           </span>
           <span class="shrink-0 text-xs tabular-nums" :class="entry.holders ? 'text-ink2' : 'text-ink3'">{{ entry.holders ? `${entry.holders} 人持有` : '尚无人得' }}</span>
         </button>

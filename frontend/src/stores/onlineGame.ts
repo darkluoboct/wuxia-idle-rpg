@@ -10,6 +10,11 @@ export interface OnlineGameCallbacks {
   error: (message: string) => void
 }
 
+/** 指数退避加 75%~125% 随机抖动，防止服务端重启时全服同毫秒惊群重连 */
+export function computeReconnectDelay(baseDelay: number, random: () => number = Math.random) {
+  return Math.max(250, Math.round(baseDelay * (0.75 + random() * 0.5)))
+}
+
 export function useOnlineGame(callbacks: OnlineGameCallbacks, prepare: () => Promise<unknown>) {
   const phase = ref<'loading' | 'login' | 'create' | 'ready' | 'error'>(IS_MOCK_MODE ? 'ready' : 'loading')
   const authBusy = ref(false)
@@ -25,6 +30,7 @@ export function useOnlineGame(callbacks: OnlineGameCallbacks, prepare: () => Pro
   let pendingRefresh: Promise<boolean> | undefined
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined
   let reconnectDelay = 1_000
+  let reconnectPaused = false
 
   function apply(snapshot: PlayerSnapshot) {
     if (snapshot.revision < revision.value || (snapshot.revision === revision.value && snapshot.serverTime < lastServerTime)) return
@@ -38,6 +44,8 @@ export function useOnlineGame(callbacks: OnlineGameCallbacks, prepare: () => Pro
     session++
     pendingRefresh = undefined
     clearTimeout(reconnectTimer)
+    reconnectTimer = undefined
+    reconnectPaused = false
     apiClient.closeWs()
     roomConnected.value = false
     submitting.value = null
@@ -84,6 +92,7 @@ export function useOnlineGame(callbacks: OnlineGameCallbacks, prepare: () => Pro
       if (event.event === 'ROOM_SYNC') {
         roomConnected.value = true
         reconnectDelay = 1_000
+        reconnectPaused = false
       }
       if (event.event === 'PLAYER_CHANGED') {
         announcedRevision = Math.max(announcedRevision, event.data.revision)
@@ -95,19 +104,85 @@ export function useOnlineGame(callbacks: OnlineGameCallbacks, prepare: () => Pro
       roomConnected.value = false
       callbacks.disconnected()
       reconnect()
-    })
+    }, { onHeartbeat: () => refresh() })
+  }
+
+  function isNetworkSuspended() {
+    return (typeof document !== 'undefined' && document.hidden)
+      || (typeof navigator !== 'undefined' && navigator.onLine === false)
   }
 
   function reconnect() {
     if (phase.value !== 'ready') return
+    clearTimeout(reconnectTimer)
+    reconnectTimer = undefined
+    if (isNetworkSuspended()) {
+      reconnectPaused = true
+      return
+    }
+    reconnectPaused = false
+    const wait = computeReconnectDelay(reconnectDelay)
+    reconnectDelay = Math.min(reconnectDelay * 2, 15_000)
     reconnectTimer = setTimeout(async () => {
+      reconnectTimer = undefined
       const started = session
+      if (isNetworkSuspended()) {
+        reconnectPaused = true
+        return
+      }
       const restored = await refresh()
       if (started !== session || phase.value !== 'ready') return
       if (restored) connect()
       else reconnect()
-    }, reconnectDelay)
-    reconnectDelay = Math.min(reconnectDelay * 2, 15_000)
+    }, wait)
+  }
+
+  function resumeConnection() {
+    if (phase.value !== 'ready' || isNetworkSuspended()) return
+    if (roomConnected.value) {
+      void refresh()
+      return
+    }
+    if (!reconnectPaused && reconnectTimer === undefined) return
+    reconnectPaused = false
+    clearTimeout(reconnectTimer)
+    reconnectTimer = undefined
+    reconnectDelay = 1_000
+    const started = session
+    void refresh().then((restored) => {
+      if (started !== session || phase.value !== 'ready' || roomConnected.value) return
+      if (restored) connect()
+      else reconnect()
+    })
+  }
+
+  function onVisibilityChange() {
+    if (typeof document !== 'undefined' && document.hidden) {
+      if (reconnectTimer !== undefined) {
+        clearTimeout(reconnectTimer)
+        reconnectTimer = undefined
+        reconnectPaused = true
+      }
+      return
+    }
+    resumeConnection()
+  }
+
+  function onOffline() {
+    clearTimeout(reconnectTimer)
+    reconnectTimer = undefined
+    if (phase.value !== 'ready') return
+    reconnectPaused = true
+    const wasConnected = roomConnected.value
+    roomConnected.value = false
+    apiClient.closeWs()
+    if (wasConnected) callbacks.disconnected()
+  }
+
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibilityChange)
+  if (typeof window !== 'undefined') {
+    window.addEventListener('online', resumeConnection)
+    window.addEventListener('offline', onOffline)
   }
 
   async function enter(snapshot: PlayerSnapshot) {
@@ -241,6 +316,13 @@ export function useOnlineGame(callbacks: OnlineGameCallbacks, prepare: () => Pro
     session++
     pendingRefresh = undefined
     clearTimeout(reconnectTimer)
+    reconnectTimer = undefined
+    reconnectPaused = false
+    if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibilityChange)
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('online', resumeConnection)
+      window.removeEventListener('offline', onOffline)
+    }
     apiClient.closeWs()
   })
 

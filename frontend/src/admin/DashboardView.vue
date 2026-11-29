@@ -3,21 +3,45 @@ import { computed, onUnmounted, ref } from 'vue'
 import type { AdminDashboardDTO } from '../../../shared/admin.ts'
 import { adminApi, errorText, formatTime, INGOT_REASON_LABEL } from './api'
 
-/** 总览：在线、侠客数、今日新增与活跃、封禁中、今日结缘与元宝流水；每半分钟刷新 */
+/** 总览：在线、侠客数、今日新增与活跃、封禁中、今日结缘与元宝流水；页面可见时每半分钟刷新 */
 const data = ref<AdminDashboardDTO | null>(null)
 const error = ref('')
+let inFlight = false
+let timer: ReturnType<typeof setInterval> | undefined
 
 async function load() {
+  if (inFlight) return
+  inFlight = true
   try {
     data.value = await adminApi<AdminDashboardDTO>('GET', '/dashboard')
     error.value = ''
   } catch (cause) {
     error.value = errorText(cause)
+  } finally {
+    inFlight = false
   }
 }
-void load()
-const timer = setInterval(load, 30_000)
-onUnmounted(() => clearInterval(timer))
+
+function stopPoll() {
+  if (timer !== undefined) {
+    clearInterval(timer)
+    timer = undefined
+  }
+}
+
+function syncVisibility() {
+  stopPoll()
+  if (typeof document !== 'undefined' && document.hidden) return
+  void load()
+  timer = setInterval(() => { void load() }, 30_000)
+}
+
+syncVisibility()
+if (typeof document !== 'undefined') document.addEventListener('visibilitychange', syncVisibility)
+onUnmounted(() => {
+  stopPoll()
+  if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', syncVisibility)
+})
 
 const stats = computed(() => data.value ? [
   { label: '在线', value: data.value.online },

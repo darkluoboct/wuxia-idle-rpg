@@ -10,6 +10,7 @@ const filter = ref<Filter>('ALL')
 const tabs = [
   { key: 'ALL', label: '全部' },
   { key: 'BATTLE', label: '战斗' },
+  { key: 'JIANGHU', label: '江湖' },
   { key: 'ADVENTURE', label: '奇遇' },
   { key: 'CULTIVATE', label: '收益' },
 ] as const

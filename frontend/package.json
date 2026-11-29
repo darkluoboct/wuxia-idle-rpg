@@ -4,8 +4,13 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
+    "optimize-assets": "node ../scripts/optimize_assets.mjs",
+    "predev": "node ../scripts/optimize_assets.mjs",
+    "predev:online": "node ../scripts/optimize_assets.mjs",
     "dev": "vite",
     "dev:online": "vite --mode online",
+    "prebuild": "node ../scripts/optimize_assets.mjs",
+    "prebuild:online": "node ../scripts/optimize_assets.mjs",
     "build": "vue-tsc -b && vite build",
     "build:online": "vue-tsc -b && vite build --mode online && vite build --mode guest",
     "preview": "vite preview",

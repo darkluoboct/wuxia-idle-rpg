@@ -292,9 +292,10 @@ function leader({ anchor: [x, y], label: [lx, ly] }: Placement) {
 .pill-entry { display: flex; flex-direction: column; gap: .38rem; padding: .6rem 0; border-top: 1px solid var(--line); }
 .pill-entry .btn { align-self: flex-start; margin-top: auto; }
 @media (max-width: 767px) {
-  .meridian-panel { padding: .45rem; }
-  .meridian-workspace { gap: .4rem; }
-  .point-caption { font-size: .65rem; padding-inline: .28rem; }
-  .point-legend { font-size: .64rem; }
+  .meridian-panel { padding: .55rem; }
+  .meridian-workspace { grid-template-columns: minmax(0, 1fr); gap: .5rem; }
+  .meridian-plot { width: 100%; }
+  .point-caption { font-size: .68rem; padding: .15rem .32rem; }
+  .point-legend { font-size: .68rem; }
 }
 </style>
