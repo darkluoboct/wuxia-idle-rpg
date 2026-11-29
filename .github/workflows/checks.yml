@@ -5,12 +5,124 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  PNPM_VERSION: '11.1.2'
+  NODE_VERSION: '24'
+
 jobs:
-  checks:
+  lint-typecheck:
+    name: Lint & Typecheck
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Install pnpm
+        run: npm install --global "pnpm@${PNPM_VERSION}"
+      - name: Get pnpm store path
+        id: pnpm-store
+        shell: bash
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - name: Cache pnpm store
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('frontend/pnpm-lock.yaml', 'server/pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-pnpm-store-
+      - name: Install dependencies
+        run: |
+          pnpm --dir frontend install --frozen-lockfile
+          pnpm --dir server install --frozen-lockfile
+      - name: Lint workspace
+        run: pnpm --dir frontend lint
+      - name: Typecheck server
+        run: pnpm --dir server check
+
+  validate-data:
+    name: Validate Trial Data
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Validate trial stages data
+        run: node scripts/validate_trial_data.ts
+
+  unit-test:
+    name: Frontend Unit Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Install pnpm
+        run: npm install --global "pnpm@${PNPM_VERSION}"
+      - name: Get pnpm store path
+        id: pnpm-store
+        shell: bash
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - name: Cache pnpm store
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('frontend/pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-pnpm-store-
+      - name: Install frontend dependencies
+        run: pnpm --dir frontend install --frozen-lockfile
+      - name: Run unit tests
+        run: pnpm --dir frontend test
+
+  build:
+    name: Build Frontend (Local & Online)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Install pnpm
+        run: npm install --global "pnpm@${PNPM_VERSION}"
+      - name: Get pnpm store path
+        id: pnpm-store
+        shell: bash
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - name: Cache pnpm store
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('frontend/pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-pnpm-store-
+      - name: Install frontend dependencies
+        run: pnpm --dir frontend install --frozen-lockfile
+      - name: Build local trial bundle
+        run: pnpm --dir frontend build
+      - name: Build online and guest bundle
+        run: pnpm --dir frontend build:online
+
+  server-test:
+    name: Server Integration Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     services:
       postgres:
-        image: postgres:16
+        image: postgres:16-alpine
         env:
           POSTGRES_USER: wuxia
           POSTGRES_PASSWORD: wuxia
@@ -24,21 +136,173 @@ jobs:
           --health-retries 10
     env:
       GAME_TEST_DATABASE_URL: postgresql://wuxia:wuxia@127.0.0.1:5432/wuxia_test
-      WUXIA_E2E_DATABASE_URL: postgresql://wuxia:wuxia@127.0.0.1:5432/wuxia_test
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
         with:
-          node-version: '24'
-      - run: npm install --global pnpm@11.1.2
-      - run: pnpm --dir frontend install --frozen-lockfile
-      - run: pnpm --dir server install --frozen-lockfile
-      - run: pnpm --dir frontend lint
-      - run: pnpm --dir frontend test
-      - run: pnpm --dir server check
-      - run: pnpm --dir server test:game
-      - run: node scripts/validate_trial_data.ts
-      - run: pnpm --dir frontend exec playwright install --with-deps chromium
-      - run: pnpm --dir frontend build
-      - run: pnpm --dir frontend test:e2e
-      - run: pnpm --dir frontend build:online
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Install pnpm
+        run: npm install --global "pnpm@${PNPM_VERSION}"
+      - name: Get pnpm store path
+        id: pnpm-store
+        shell: bash
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - name: Cache pnpm store
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('server/pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-pnpm-store-
+      - name: Install server dependencies
+        run: pnpm --dir server install --frozen-lockfile
+      - name: Run server game integration tests
+        run: pnpm --dir server test:game
+
+  e2e-online:
+    name: Online & Guest E2E Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: wuxia
+          POSTGRES_PASSWORD: wuxia
+          POSTGRES_DB: wuxia_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U wuxia -d wuxia_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      WUXIA_E2E_DATABASE_URL: postgresql://wuxia:wuxia@127.0.0.1:5432/wuxia_test
+      WUXIA_E2E_ONLINE_BUILD: '1'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Install pnpm
+        run: npm install --global "pnpm@${PNPM_VERSION}"
+      - name: Get pnpm store path
+        id: pnpm-store
+        shell: bash
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - name: Cache pnpm store
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('frontend/pnpm-lock.yaml', 'server/pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-pnpm-store-
+      - name: Install dependencies
+        run: |
+          pnpm --dir frontend install --frozen-lockfile
+          pnpm --dir server install --frozen-lockfile
+      - name: Resolve Playwright version
+        id: playwright-version
+        shell: bash
+        run: |
+          version="$(node -p "require('./frontend/node_modules/@playwright/test/package.json').version")"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-chromium-${{ steps.playwright-version.outputs.version }}
+      - name: Install Playwright Chromium (cache miss)
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: pnpm --dir frontend exec playwright install --with-deps chromium
+      - name: Install Playwright OS dependencies (cache hit)
+        if: steps.playwright-cache.outputs.cache-hit == 'true'
+        run: pnpm --dir frontend exec playwright install-deps chromium
+      - name: Build online and guest client
+        run: pnpm --dir frontend build:online
+      - name: Run Playwright E2E suite
+        run: pnpm --dir frontend test:e2e
+      - name: Upload Playwright traces on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-results
+          path: output/playwright/results
+          if-no-files-found: ignore
+          retention-days: 7
+
+  docker-smoke:
+    name: Docker Build & Config Smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - name: Validate docker-compose.yml
+        run: docker compose config --quiet
+      - name: Build server image
+        run: docker build -f server/Dockerfile -t wuxia-server:ci .
+      - name: Build web image
+        run: docker build -f deploy/Dockerfile.web -t wuxia-web:ci .
+      - name: Verify server container security and env guard
+        shell: bash
+        run: |
+          uid="$(docker run --rm --entrypoint id wuxia-server:ci -u)"
+          echo "server container uid=${uid}"
+          test "$uid" != "0"
+          if docker run --rm -e NODE_ENV=production wuxia-server:ci >/dev/null 2>&1; then
+            echo "expected startup failure when DATABASE_URL/APP_ORIGIN are missing"
+            exit 1
+          fi
+      - name: Verify nginx config syntax
+        shell: bash
+        run: |
+          mkdir -p /tmp/wuxia-ci-certs
+          sh deploy/gen-dev-cert.sh /tmp/wuxia-ci-certs localhost
+          docker run --rm \
+            --add-host server:127.0.0.1 \
+            -v /tmp/wuxia-ci-certs:/etc/nginx/certs:ro \
+            --entrypoint nginx \
+            wuxia-web:ci -t
+
+  checks:
+    name: checks
+    if: always()
+    needs:
+      - lint-typecheck
+      - validate-data
+      - unit-test
+      - build
+      - server-test
+      - e2e-online
+      - docker-smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify all required checks succeeded
+        shell: bash
+        env:
+          LINT_RESULT: ${{ needs.lint-typecheck.result }}
+          VALIDATE_RESULT: ${{ needs.validate-data.result }}
+          UNIT_RESULT: ${{ needs.unit-test.result }}
+          BUILD_RESULT: ${{ needs.build.result }}
+          SERVER_RESULT: ${{ needs.server-test.result }}
+          E2E_RESULT: ${{ needs.e2e-online.result }}
+          DOCKER_RESULT: ${{ needs.docker-smoke.result }}
+        run: |
+          for pair in \
+            "lint-typecheck:${LINT_RESULT}" \
+            "validate-data:${VALIDATE_RESULT}" \
+            "unit-test:${UNIT_RESULT}" \
+            "build:${BUILD_RESULT}" \
+            "server-test:${SERVER_RESULT}" \
+            "e2e-online:${E2E_RESULT}" \
+            "docker-smoke:${DOCKER_RESULT}"
+          do
+            echo "$pair"
+            if [ "${pair#*:}" != "success" ]; then
+              echo "Job failed or cancelled: $pair" >&2
+              exit 1
+            fi
+          done
