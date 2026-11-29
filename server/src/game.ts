@@ -13,7 +13,7 @@ import {
   IDLE_CAP_MS, switchPatrolStage, TRIAL_PATROL_HOURS, TRIAL_REPLAY_HOURS, TRIAL_STAGES, trialBossMp, trialFirstClearKarma, trialFirstClearQi, trialRewardHp, trialItemOf, trialPartId, trialPuzzleOutcome,
   trialStageOf, upgradesPatrolYield, type TrialRoll, type TrialStageConfig,
 } from '../../shared/trialStages.ts'
-import { appraiseGhostCurio, autoEquipItem, autoSeatCompanions, recruitedCompanionIds, wieldStoryWeapon, averageBoostPct, autoEquipSkill, canEnterMap, canReceiveSnakeRecipe, cityInspectionDue, coCultivationRate, createNewGameCharacter, createStarterCharacter, cultivatePlayer, cultivationRate, cultivationRates, GHOST_APPRAISAL_SWORD, idleQiNumerator, innAffinityGain, startIdle, innGiftsRemaining, innVisitDay, karmaAfterEvent, legacyAcupoints, planMapJourney, recipeForPlayer, resolveSeaVoyage, settlePatrolCaches, trialFirstClearSilver } from '../../shared/player.ts'
+import { appraiseGhostCurio, autoEquipItem, autoSeatCompanions, recruitedCompanionIds, wieldStoryWeapon, averageBoostPct, autoEquipSkill, canEnterMap, canReceiveSnakeRecipe, cityInspectionDue, coCultivationRate, computeIdleRewards, createNewGameCharacter, createStarterCharacter, cultivatePlayer, cultivationRate, cultivationRates, GHOST_APPRAISAL_SWORD, idleQiNumerator, innAffinityGain, startIdle, innGiftsRemaining, innVisitDay, karmaAfterEvent, legacyAcupoints, planMapJourney, recipeForPlayer, resolveSeaVoyage, settlePatrolCaches, trialFirstClearSilver } from '../../shared/player.ts'
 import { HUASHAN_HONORS, HUASHAN_RESPECT_QI, huashanDay, huashanRankReward, huashanRatingSwing, huashanSeason, huashanSeasonEndsAt } from '../../shared/huashan.ts'
 import { GAIBANG_DEBATE, GAIBANG_FINAL_DISHES, gaibangDishFlag, gaibangDishPrepared, gaibangSilverGain } from '../../shared/gaibang.ts'
 import { BETRAYAL_BOUNTY, grantJiangnanGraduationGift, SECT_CHIEF_SALUTE_QI, SECT_CONTEST_MIN_RANK, SECT_SALUTE_QI, sectContestEndsAt, sectContestWeek, sectContributionGain, sectExamBlockReason, sectPromotion, sectPromotionRewards, sectSkillRewardIds, simulateSectTrial } from '../../shared/sectProgress.ts'
@@ -391,16 +391,16 @@ async function lockHuashanSeason(client: PoolClient, seasonId: number, current: 
 
 function idleRewards(character: Character, now: number, rate: ReturnType<typeof cultivationRates>) {
   // 没在挂机时不累计；开始挂机把起算点挪到那一刻
-  const earned = (hourly: number, kind: 'QI' | 'SILVER') => character.player.idleOff ? 0n
-    : idleQiNumerator(character.player.lastSettleAt, now, hourly, character.coCultivation, rateBoosts(kind))
-  const qi = BigInt(character.qiRemainder) + earned(rate.qi, 'QI')
-  const silver = BigInt(character.silverRemainder) + earned(gaibangSilverGain(character.player, rate.silverBasis), 'SILVER') * 28n
-  return {
-    gainedQi: Number(qi / 3_600_000n),
-    gainedSilver: Number(silver / 360_000_000n),
-    qiRemainder: Number(qi % 3_600_000n),
-    silverRemainder: Number(silver % 360_000_000n),
-  }
+  return computeIdleRewards({
+    player: character.player,
+    now,
+    rate,
+    qiRemainder: character.qiRemainder,
+    silverRemainder: character.silverRemainder,
+    coCultivation: character.coCultivation,
+    qiBoosts: rateBoosts('QI'),
+    silverBoosts: rateBoosts('SILVER'),
+  })
 }
 
 function creditIdle(character: Character, now: number): IdleGain {

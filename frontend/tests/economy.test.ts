@@ -1,10 +1,11 @@
-import { describe, expect, it } from 'vitest'
-import { ADVENTURES, STORY_CHAPTERS } from '@/config/gameData'
+import { describe, expect, it, vi } from 'vitest'
+import { ADVENTURES, COMPANIONS, companionView, STORY_CHAPTERS } from '@/config/gameData'
 import type { PlayerDTO } from '@/network/protocol'
 import { INGOT, ingotMilestones, patrolCacheIngot } from '../../shared/economy.ts'
 import { sectContestEndsAt, sectContestWeek } from '../../shared/sectProgress.ts'
 import { FTUE_QUESTS } from '../../shared/ftueQuests.ts'
-import { createNewGameCharacter, idleQiNumerator } from '../../shared/player.ts'
+import { defenseMirror } from '../../shared/mirror.ts'
+import { computeIdleRewards, createNewGameCharacter, createStarterCharacter, cultivationRates, idleQiNumerator } from '../../shared/player.ts'
 import { openToOrigin } from '../../shared/origins.ts'
 import { advancePatrol, IDLE_CAP_MS, TRIAL_STAGES } from '../../shared/trialStages.ts'
 import { boost, newStore, playNode } from './helpers'
@@ -97,5 +98,106 @@ describe('本地试玩与联机同一套元宝规则', () => {
     expect(s.daily.claimed).toBe(true)
     s.claimDailyIngot()
     expect(s.player.goldIngot).toBe(gold + INGOT.daily)
+  })
+})
+
+describe('防守镜像与挂机收益双端一致', () => {
+  it('defenseMirror 不继承 Lv.32 演示默认态，保留 origin 并剔除 qiDeviationUntil', () => {
+    const { player, presets, companionAffinity } = createNewGameCharacter(
+      { id: 'mirror_new', nickname: '新入江湖', avatarId: 'hero_sword' },
+      0,
+      'jiangmen',
+    )
+    const demoDefaults = createStarterCharacter({ id: 'demo_ref', nickname: '演示', avatarId: 'hero_sword' }, 0).player
+    player.level = 12
+    player.realmTier = 2
+    player.qiDeviationUntil = Date.now() + 600_000
+    const mirror = defenseMirror({
+      player,
+      loadout: presets[1],
+      learnedSkills: {},
+      bonus: {},
+      companionAffinity,
+      companionOf: (id) => companionAffinity[id]?.recruited ? companionView(COMPANIONS[id], companionAffinity[id]) : undefined,
+    })
+    const frozen = mirror.fighter.player
+    expect(frozen.origin).toBe('jiangmen')
+    expect(frozen.qiDeviationUntil).toBeUndefined()
+    expect(frozen.level).toBe(12)
+    expect(frozen.realmTier).toBe(2)
+    // 不得继承 createStarterCharacter 的 Lv.32 演示资源或通关进度
+    expect(frozen.silver).not.toBe(demoDefaults.silver)
+    expect(frozen.goldIngot).not.toBe(demoDefaults.goldIngot)
+    expect(frozen.maxChapterId).toBe(1)
+    // 修改原角色 stats 不得污染已冻结镜像
+    const frozenStr = frozen.stats.str
+    player.stats.str += 50
+    expect(frozen.stats.str).toBe(frozenStr)
+  })
+
+  it('computeIdleRewards 与本地收功共用 BigInt 余数口径，移除 60s/480/150 免费保底', () => {
+    const start = Date.UTC(2026, 10, 20, 8, 0, 0)
+    const rate = { qi: 759, silverBasis: 693 }
+    const idlePlayer: Pick<PlayerDTO, 'idleOff' | 'lastSettleAt' | 'currentSectId' | 'sectRank' | 'gaibangBranch'> = {
+      lastSettleAt: start, currentSectId: null, sectRank: 0,
+    }
+    // 0 秒与 1 秒不再白嫖 480 真气 / 150 纹银
+    expect(computeIdleRewards({ player: idlePlayer, now: start, rate })).toEqual({
+      gainedQi: 0, gainedSilver: 0, qiRemainder: 0, silverRemainder: 0,
+    })
+    const oneSec = computeIdleRewards({ player: idlePlayer, now: start + 1_000, rate })
+    expect(oneSec.gainedQi).toBe(0)
+    expect(oneSec.gainedSilver).toBe(0)
+    expect(oneSec.qiRemainder).toBe(759_000)
+
+    // 分段结算（6 次 × 10 分钟）与整段 1 小时结算完全一致（0 漂移）
+    let accQi = 0
+    let accSilver = 0
+    let qiRem = 0
+    let silverRem = 0
+    for (let i = 0; i < 6; i++) {
+      const step = computeIdleRewards({
+        player: { ...idlePlayer, lastSettleAt: start + i * 600_000 },
+        now: start + (i + 1) * 600_000,
+        rate,
+        qiRemainder: qiRem,
+        silverRemainder: silverRem,
+      })
+      accQi += step.gainedQi
+      accSilver += step.gainedSilver
+      qiRem = step.qiRemainder
+      silverRem = step.silverRemainder
+    }
+    const oneHour = computeIdleRewards({ player: idlePlayer, now: start + 3_600_000, rate })
+    expect(accQi).toBe(oneHour.gainedQi)
+    expect(accSilver).toBe(oneHour.gainedSilver)
+    expect(qiRem).toBe(oneHour.qiRemainder)
+    expect(silverRem).toBe(oneHour.silverRemainder)
+
+    // 本地试玩 store：0 秒连点收功不产生免费真气、纹银或地图药材
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(start)
+      const s = newStore('NEW')
+      s.player.lastSettleAt = start
+      const qiBefore = s.player.qiExp
+      const silverBefore = s.player.silver
+      const herbsBefore = Object.values(s.herbInventory).reduce((sum, n) => sum + n, 0)
+      expect(s.getIdleRewards(start)).toEqual({ gainedQi: 0, gainedSilver: 0 })
+      s.settleOfflineQi()
+      expect(s.player.qiExp).toBe(qiBefore)
+      expect(s.player.silver).toBe(silverBefore)
+      expect(Object.values(s.herbInventory).reduce((sum, n) => sum + n, 0)).toBe(herbsBefore)
+      // 经过 1 小时后收益与 computeIdleRewards 完全一致
+      vi.setSystemTime(start + 3_600_000)
+      const rateNow = cultivationRates(s.player, s.currentLoadout, s.collectionBonus.idleQiPct, s.learnedSkills)
+      const expected = computeIdleRewards({ player: s.player, now: start + 3_600_000, rate: rateNow })
+      expect(s.getIdleRewards(start + 3_600_000)).toEqual({ gainedQi: expected.gainedQi, gainedSilver: expected.gainedSilver })
+      s.settleOfflineQi()
+      expect(s.player.qiExp - qiBefore).toBe(expected.gainedQi)
+      expect(s.player.silver - silverBefore).toBe(expected.gainedSilver)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

@@ -1,5 +1,5 @@
 import { companionView, COMPANIONS, ITEMS, type CompanionView } from './gameData.ts'
-import { createStarterCharacter } from './player.ts'
+import { createNewGameCharacter } from './player.ts'
 import type { CompanionState, LoadoutPresetDTO, PlayerDTO } from './protocol.ts'
 
 type CollectionBonus = { hpPct?: number; atkPct?: number; idleQiPct?: number }
@@ -21,15 +21,19 @@ export interface MirrorSource {
 export function defenseMirror({ player, loadout, learnedSkills, bonus, companionAffinity, companionOf }: MirrorSource) {
   const companionIds = [loadout.leftCompanionId, loadout.rightCompanionId].flatMap((id) => id && companionOf(id) ? [id] : [])
   const companionStates = Object.fromEntries(companionIds.map((id) => [id, companionAffinity[id]]))
-  const { id, nickname, avatarId, level, realmTier, stats, currentSectId, sectRank, gaibangBranch,
-    graduatedSectIds, betrayedSectIds, bonusHpPct, bonusMp, storySnakeChoice, equipmentAffixes, equipmentForge, trial, chapterOneChampion, openedAcupointIds, qiDeviationUntil } = player
-  const frozenPlayer = {
-    ...createStarterCharacter({ id, nickname, avatarId }, 0).player,
-    level, realmTier, stats, currentSectId, sectRank, gaibangBranch, graduatedSectIds, betrayedSectIds, bonusHpPct, bonusMp, storySnakeChoice, equipmentAffixes, chapterOneChampion,
-    openedAcupointIds, qiDeviationUntil,
+  const { id, nickname, avatarId, origin, level, realmTier, stats, currentSectId, sectRank, gaibangBranch,
+    graduatedSectIds, betrayedSectIds, bonusHpPct, bonusMp, storySnakeChoice, equipmentAffixes, equipmentForge, trial, chapterOneChampion, openedAcupointIds } = player
+  const frozenPlayer: PlayerDTO = {
+    ...createNewGameCharacter({ id, nickname, avatarId }, 0, origin).player,
+    origin, level, realmTier, stats: { ...stats }, currentSectId, sectRank, gaibangBranch,
+    graduatedSectIds: graduatedSectIds ? [...graduatedSectIds] : undefined,
+    betrayedSectIds: betrayedSectIds ? [...betrayedSectIds] : undefined,
+    bonusHpPct, bonusMp, storySnakeChoice, equipmentAffixes, chapterOneChampion,
+    openedAcupointIds: openedAcupointIds ? [...openedAcupointIds] : undefined,
     equipmentForge: equipmentForge && { iron: 0, stones: 0, items: equipmentForge.items },
     trial: { ...trial, recentDrops: [] },
   }
+  delete frozenPlayer.qiDeviationUntil
   const identity = { id, nickname, avatarId, sectId: currentSectId, stance: loadout.stance,
     weaponName: loadout.weaponId ? ITEMS[loadout.weaponId]?.name : undefined, companions: companionIds.map((id) => COMPANIONS[id].name) }
   return { fighter: { player: frozenPlayer, loadout, learnedSkills, bonus }, companionStates, identity }

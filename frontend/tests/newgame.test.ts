@@ -221,16 +221,18 @@ describe('佩饰参悟和修行词条', () => {
     store.equipItem(chest)
     expect(store.effectiveQiPerHour).toBe(Math.round(base * 1.2))
     expect(store.effectiveSilverPerHour).toBe(silver)
-    expect(store.getIdleRewards(now + 3_600_000)).toEqual({ gainedQi: store.effectiveQiPerHour, gainedSilver: silver })
+    const expectedBaseSilver = Math.floor(base * 28 / 100)
+    expect(store.getIdleRewards(now + 3_600_000)).toEqual({ gainedQi: store.effectiveQiPerHour, gainedSilver: expectedBaseSilver })
     store.equipItem(coin)
     expect(store.effectiveQiPerHour).toBe(Math.round(base * 1.15))
     expect(store.effectiveSilverPerHour).toBe(Math.round(Math.round(base * 1.05) * 0.28))
-    expect(store.getIdleRewards(now + 3_600_000).gainedSilver).toBe(store.effectiveSilverPerHour)
+    expect(store.getIdleRewards(now + 3_600_000).gainedSilver).toBe(Math.floor(Math.round(base * 1.05) * 28 / 100))
     const qi = store.player.qiExp
     const cash = store.player.silver
     vi.spyOn(Date, 'now').mockReturnValue(now + 1000)
     store.equipItem(chest)
-    expect(store.player.qiExp - qi).toBe(Math.round(base * 1.15 / 3600))
+    // 与服务端 BigInt 余数口径一致：1 秒不足 1 点真气时先记入余数（0 立即入账），不设保底白嫖
+    expect(store.player.qiExp - qi).toBe(Math.floor(Math.round(base * 1.15) / 3600))
     expect(store.player.silver - cash).toBe(0)
   })
 

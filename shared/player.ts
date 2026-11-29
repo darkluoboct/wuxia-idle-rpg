@@ -687,3 +687,46 @@ export function idleQiNumerator(
   }
   return total
 }
+
+export interface IdleRewardInput {
+  player: Pick<PlayerDTO, 'idleOff' | 'lastSettleAt' | 'currentSectId' | 'sectRank' | 'gaibangBranch'>
+  now: number
+  rate: { qi: number; silverBasis: number }
+  qiRemainder?: number
+  silverRemainder?: number
+  coCultivation?: Pick<CoCultivationDTO, 'startsAt' | 'endsAt'> | null
+  qiBoosts?: readonly BoostWindow[]
+  silverBoosts?: readonly BoostWindow[]
+}
+
+export interface IdleRewardComputation {
+  gainedQi: number
+  gainedSilver: number
+  qiRemainder: number
+  silverRemainder: number
+}
+
+/** 前后端共用的打坐挂机收益计算（BigInt 余数口径，不设最低时长或保底白嫖） */
+export function computeIdleRewards({
+  player,
+  now,
+  rate,
+  qiRemainder = 0,
+  silverRemainder = 0,
+  coCultivation = null,
+  qiBoosts = [],
+  silverBoosts = [],
+}: IdleRewardInput): IdleRewardComputation {
+  if (player.idleOff) {
+    return { gainedQi: 0, gainedSilver: 0, qiRemainder, silverRemainder }
+  }
+  const qi = BigInt(qiRemainder) + idleQiNumerator(player.lastSettleAt, now, rate.qi, coCultivation, qiBoosts)
+  const silverHourly = gaibangSilverGain(player, rate.silverBasis)
+  const silver = BigInt(silverRemainder) + idleQiNumerator(player.lastSettleAt, now, silverHourly, coCultivation, silverBoosts) * 28n
+  return {
+    gainedQi: Number(qi / 3_600_000n),
+    gainedSilver: Number(silver / 360_000_000n),
+    qiRemainder: Number(qi % 3_600_000n),
+    silverRemainder: Number(silver % 360_000_000n),
+  }
+}

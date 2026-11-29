@@ -5,11 +5,12 @@ import {
   simulateServerBattle,
   simulateShaoshiRaid,
 } from '../../shared/battle.ts'
-import { combatRampStacks, resolveBattleLoadout } from '../../shared/battleEffects.ts'
+import { combatRampStacks, resolveBattleLoadout, scaledMartialPassive } from '../../shared/battleEffects.ts'
 import { SECTS, SKILLS } from '../../shared/gameData.ts'
 import { martialEffectiveness } from '../../shared/martialSchools.ts'
 import { cultivationRate, createStarterCharacter } from '../../shared/player.ts'
 import {
+  activeMasteryStage,
   getSkillMasteryCap,
   jiuyinZonggangHpMultiplier,
   masteryPassiveScale,
@@ -692,19 +693,22 @@ describe('Lv.30 七派与散人基准平衡性仿真校验', () => {
     }
   })
 
-  it('7x7「1 主 + 2 伙伴」华山阵容平衡观测（实测记录全真阵图/群盾在三人阵中的缩放）', () => {
+  it('7x7「1 主 + 2 伙伴」华山阵容平衡：各派总胜率 40%~60%，单对局不超过 72%', () => {
     const partyBuilds = builds.map((b) => ({
       ...b,
       loadout: { ...b.loadout, leftCompanionId: 'guojing', rightCompanionId: 'huangrong' },
     }))
-    const { ids, totals } = runRoundRobin(partyBuilds, { label: '7x7 Party 1+2 (huashan=true)', huashan: true, roundsPerStance: 15 })
+    const { ids, matrix, totals } = runRoundRobin(partyBuilds, { label: '7x7 Party 1+2 (huashan=true)', huashan: true, roundsPerStance: 15 })
     const sumRate = ids.reduce((acc, id) => acc + totals[id].wins / totals[id].games, 0)
     expect(sumRate).toBeCloseTo(ids.length / 2, 2)
-    // 记录 1+2 阵容实测区间（二期调优目标：收窄全真北斗阵图/群盾三人缩放溢价）
     for (const id of ids) {
       const winrate = totals[id].wins / totals[id].games
-      expect(winrate, `party ${id} overall ${(winrate * 100).toFixed(1)}%`).toBeGreaterThanOrEqual(0.25)
-      expect(winrate, `party ${id} overall ${(winrate * 100).toFixed(1)}%`).toBeLessThanOrEqual(0.85)
+      expect(winrate, `party ${id} overall ${(winrate * 100).toFixed(1)}%`).toBeGreaterThanOrEqual(0.40)
+      expect(winrate, `party ${id} overall ${(winrate * 100).toFixed(1)}%`).toBeLessThanOrEqual(0.60)
+      for (const opp of ids) {
+        if (opp === id) continue
+        expect(matrix[id][opp], `party ${id} vs ${opp} = ${matrix[id][opp]}%`).toBeLessThanOrEqual(72)
+      }
     }
   })
 
@@ -948,8 +952,10 @@ describe('双轨成长曲线：速成前期优势、晚成后期反超与战斗�
       expect(report.events.some((e) => e.round === 1 && e.segments.some((s) => s.type === 'tag' && (s.text.includes('抢攻') || s.text.includes('强压'))))).toBe(true)
       expect(report.events.some((e) => e.round === 5 && e.segments.some((s) => s.type === 'tag' && (s.text.includes('气衰') || s.text.includes('渐衰'))))).toBe(true)
     }
+    const { report: tzCritLv1 } = strikeDamageAtRound({ outerSkillId: 'tiezhang_gong' }, { tiezhang_gong: 1 }, 5, { agi: 0, intStat: 0 })
+    expect(tzCritLv1.events.some((e) => e.round === 1 && e.segments.some((s) => s.type === 'tag' && s.text.includes('铁掌强压 · 暴击率 +10 个百分点')))).toBe(true)
     const { report: tzCritReport } = strikeDamageAtRound({ outerSkillId: 'tiezhang_gong' }, { tiezhang_gong: 4 }, 5, { agi: 0, intStat: 0 })
-    expect(tzCritReport.events.some((e) => e.round === 1 && e.segments.some((s) => s.type === 'tag' && s.text.includes('铁掌强压 · 暴击率 +10 个百分点')))).toBe(true)
+    expect(tzCritReport.events.some((e) => e.round === 1 && e.segments.some((s) => s.type === 'tag' && s.text.includes('铁掌强压 · 暴击率 +10.7 个百分点')))).toBe(true)
     expect(tzCritReport.events.some((e) => e.round === 5 && e.segments.some((s) => s.type === 'tag' && s.text.includes('铁掌强压 · 暴击率')))).toBe(false)
 
     // 慢热系：空明拳、独孤九剑、先天功 R5 > R1
@@ -988,5 +994,128 @@ describe('双轨成长曲线：速成前期优势、晚成后期反超与战斗�
     const healR2 = kurongReport.events.find((e) => e.round === 2 && e.effectSourceId === 'kurong_chunyang' && (e.hpDelta ?? 0) > 0)?.hpDelta ?? 0
     const healR4 = kurongReport.events.find((e) => e.round === 4 && e.effectSourceId === 'kurong_chunyang' && (e.hpDelta ?? 0) > 0)?.hpDelta ?? 0
     expect(healR4).toBeGreaterThan(healR2)
+  })
+
+  it('双轨被动缩放覆盖 COMBAT_RAMP / ROUND_CLEANSE / OUTER_SHIELD_REND / MELEE_RETALIATION / HIT_RAGE / OPENING_SURGE', () => {
+    const quanzhen = { ...basePlayer, currentSectId: 'quanzhen', graduatedSectIds: [] }
+    const baituo = { ...basePlayer, currentSectId: 'baituo', graduatedSectIds: [] }
+    const yideng = { ...basePlayer, currentSectId: 'yideng', graduatedSectIds: [] }
+    const taohuaGrad = { ...basePlayer, currentSectId: 'taohua', graduatedSectIds: ['yideng'] }
+
+    // 1. COMBAT_RAMP：先天功（LATE 1重 70%、跨派 70%）、独孤九剑（OUTER LATE 1重 70%）负初蓄不缩水，正递增按比例缩放
+    const xtLv1 = resolveBattleLoadout({ ...emptyLoadout, innerSkillId: 'xiantian_gong' }, quanzhen, { xiantian_gong: 1 }).effects
+      .find((e) => e.sourceId === 'xiantian_gong' && e.kind === 'COMBAT_RAMP')
+    expect(xtLv1).toMatchObject({ startDamagePercent: -6, damagePerRound: 2.94 })
+    const xtCross = resolveBattleLoadout({ ...emptyLoadout, innerSkillId: 'xiantian_gong' }, baituo, { xiantian_gong: 3 }).effects
+      .find((e) => e.sourceId === 'xiantian_gong' && e.kind === 'COMBAT_RAMP')
+    expect(xtCross).toMatchObject({ startDamagePercent: -6, damagePerRound: 2.8 })
+    const dgLv1 = resolveBattleLoadout({ ...emptyLoadout, outerSkillId: 'dugu_jiujian' }, { ...basePlayer, currentSectId: null }, { dugu_jiujian: 1 }).effects
+      .find((e) => e.sourceId === 'dugu_jiujian' && e.kind === 'COMBAT_RAMP')
+    expect(dgLv1).toMatchObject({ startDamagePercent: -8, damagePerRound: 3.5, critPerRound: 2.1 })
+
+    // 2. ROUND_CLEANSE：本门 3 重满效保持必清，跨派 80% 折损为 80% 净化概率并在战斗中受 rng 门控
+    const krOwn = resolveBattleLoadout({ ...emptyLoadout, innerSkillId: 'kurong_chunyang' }, yideng, { kurong_chunyang: 3 }).effects
+      .find((e) => e.sourceId === 'kurong_chunyang' && e.kind === 'ROUND_CLEANSE')
+    expect(krOwn).toBeDefined()
+    if (krOwn?.kind === 'ROUND_CLEANSE') expect(krOwn.chancePercent).toBeUndefined()
+    const krCross = resolveBattleLoadout({ ...emptyLoadout, innerSkillId: 'kurong_chunyang' }, taohuaGrad, { kurong_chunyang: 3 }).effects
+      .find((e) => e.sourceId === 'kurong_chunyang' && e.kind === 'ROUND_CLEANSE')
+    expect(krCross).toMatchObject({ kind: 'ROUND_CLEANSE', chancePercent: 80 })
+    const runCleanse = (rngVal: number) => simulateServerBattle({
+      sceneTitle: '跨派清毒概率',
+      mode: 'SOLO_STORY',
+      player: taohuaGrad,
+      loadout: { ...emptyLoadout, innerSkillId: 'kurong_chunyang' },
+      learnedSkills: { kurong_chunyang: 3 },
+      enemyMain: { ...dummyEnemy, atk: 50, combat: { def: 200, periodicOnHit: { status: 'snakeVenom', attackPercent: 40, rounds: 3 } } },
+      surviveRounds: 2,
+      rng: () => rngVal,
+      combatRng: () => 0.99,
+    })
+    // 回合 2 首次出手之前（roundStart）触发 ROUND_CLEANSE：跨派 80% 概率下 rng=0.79 净化成功、rng=0.85 跳过
+    const cleansedAtRound2Start = (rngVal: number) => {
+      const evs = runCleanse(rngVal).events
+      const firstR2Cast = evs.findIndex((e) => e.round === 2 && e.type === 'SKILL_CAST')
+      return evs.slice(0, firstR2Cast).some((e) => e.round === 2 && e.effectSourceId === 'kurong_chunyang' && e.statusRemoved === '蛇奴毒雾')
+    }
+    expect(cleansedAtRound2Start(0.79)).toBe(true)
+    expect(cleansedAtRound2Start(0.85)).toBe(false)
+
+    // 3. OUTER_SHIELD_REND：铁砂归元功（INNER）与阴阳磨（OUTER）按超出 1.0x 的撕盾增益缩放，且永不低于 1
+    const tzgOwn = resolveBattleLoadout({ ...emptyLoadout, innerSkillId: 'tiezhang_guiyuan' }, { ...basePlayer, currentSectId: 'tiezhang' }, { tiezhang_guiyuan: 1 }).effects
+      .find((e) => e.sourceId === 'tiezhang_guiyuan' && e.kind === 'OUTER_SHIELD_REND')
+    const tzgLv4 = resolveBattleLoadout({ ...emptyLoadout, innerSkillId: 'tiezhang_guiyuan' }, { ...basePlayer, currentSectId: 'tiezhang' }, { tiezhang_guiyuan: 4 }).effects
+      .find((e) => e.sourceId === 'tiezhang_guiyuan' && e.kind === 'OUTER_SHIELD_REND')
+    expect(tzgOwn).toMatchObject({ multiplier: 1.53 })
+    expect(tzgLv4).toMatchObject({ multiplier: 1.56 })
+    expect(scaledMartialPassive({ kind: 'OUTER_SHIELD_REND', multiplier: 1.8, sourceId: 'yinyang_mo', sourceName: '阴阳磨' }, 70))
+      .toMatchObject({ multiplier: 1.56 })
+
+    // 4. MELEE_RETALIATION 与 HIT_RAGE.baseHitRagePercent 缩放
+    expect(scaledMartialPassive({ kind: 'MELEE_RETALIATION', reflectPercent: 40, fromHpLoss: true, sourceId: 'jiuyang_shengong', sourceName: '九阳神功' }, 70))
+      .toMatchObject({ reflectPercent: 28 })
+    expect(scaledMartialPassive({ kind: 'MELEE_RETALIATION', reflectPercent: 45, poisonRounds: 2, poisonAttackPercent: 10, sourceId: 'ruanwei', sourceName: '软猬甲' }, 70))
+      .toMatchObject({ reflectPercent: 31.5, poisonAttackPercent: 7 })
+    expect(scaledMartialPassive({ kind: 'HIT_RAGE', baseHitRagePercent: 50, sourceId: 'test', sourceName: '试招' }, 70))
+      .toMatchObject({ baseHitRagePercent: 35 })
+
+    // 5. OUTER / LIGHT 的 OPENING_SURGE 正增益随重数与效力缩放，负衰落惩罚不缩水
+    const shunxiLv1 = resolveBattleLoadout({ ...emptyLoadout, lightSkillId: 'shunxi_qianli' }, quanzhen, { shunxi_qianli: 1 }).effects
+      .find((e) => e.sourceId === 'shunxi_qianli' && e.kind === 'OPENING_SURGE')
+    const shunxiLv4 = resolveBattleLoadout({ ...emptyLoadout, lightSkillId: 'shunxi_qianli' }, baituo, { shunxi_qianli: 4 }).effects
+      .find((e) => e.sourceId === 'shunxi_qianli' && e.kind === 'OPENING_SURGE')
+    expect(shunxiLv1).toMatchObject({ damagePercent: 8.4, fadeDodgePoints: 6 })
+    expect(shunxiLv4).toMatchObject({ damagePercent: 13.48, fadeDodgePoints: 6 })
+  })
+
+  it('四门神功 3 重破境解锁控制/封穴/清毒/免控：1~2 重不提前生效，3 重与 6 重累积保留', () => {
+    const hero: PlayerDTO = { ...baseStarter.player, level: 30, realmTier: 3, currentSectId: null, stats: { str: 60, con: 70, agi: 45, intStat: 45, luck: 20, karma: 0 } }
+
+    // 1. 碧海潮生曲：1~2 重无群体混乱，3 重与 6 重解锁并保留 CONFUSION（且 6 重穿透升至 65%）
+    expect(resolveSkillForMastery(SKILLS.bihai_chaosheng, 1).battleEffects?.some((e) => e.kind === 'ON_HIT_STATUS')).toBe(false)
+    expect(resolveSkillForMastery(SKILLS.bihai_chaosheng, 2).battleEffects?.some((e) => e.kind === 'ON_HIT_STATUS')).toBe(false)
+    expect(resolveSkillForMastery(SKILLS.bihai_chaosheng, 3).battleEffects?.some((e) => e.kind === 'ON_HIT_STATUS')).toBe(true)
+    expect(resolveSkillForMastery(SKILLS.bihai_chaosheng, 6).battleEffects?.some((e) => e.kind === 'ON_HIT_STATUS')).toBe(true)
+    expect(activeMasteryStage(SKILLS.bihai_chaosheng, 6)).toMatchObject({ minMastery: 6, armorPenetration: 65 })
+    const bihaiAt = (mastery: number) => simulateServerBattle({
+      sceneTitle: '碧海潮生破境', mode: 'SOLO_STORY', player: { ...hero, currentSectId: 'taohua' },
+      loadout: { ...emptyLoadout, ultSkillId: 'bihai_chaosheng' }, learnedSkills: { bihai_chaosheng: mastery },
+      enemyMain: { ...dummyEnemy, hp: 50_000, atk: 50 }, surviveRounds: 4, rng: () => 0.99, combatRng: () => 0.99,
+    })
+    expect(bihaiAt(2).events.some((e) => e.skillId === 'bihai_chaosheng')).toBe(true)
+    expect(bihaiAt(2).events.some((e) => e.effectSourceId === 'bihai_chaosheng' && e.statusApplied === '心神混乱')).toBe(false)
+    expect(bihaiAt(3).events.some((e) => e.effectSourceId === 'bihai_chaosheng' && e.statusApplied === '心神混乱')).toBe(true)
+
+    // 2. 先天一阳指：1~2 重无必封穴，3 重与 6 重解锁并保留 SEAL
+    expect(resolveSkillForMastery(SKILLS.xiantian_yiyang, 2).battleEffects?.some((e) => e.kind === 'ON_HIT_STATUS')).toBe(false)
+    expect(resolveSkillForMastery(SKILLS.xiantian_yiyang, 3).battleEffects?.some((e) => e.kind === 'ON_HIT_STATUS')).toBe(true)
+    expect(resolveSkillForMastery(SKILLS.xiantian_yiyang, 6).battleEffects?.some((e) => e.kind === 'ON_HIT_STATUS')).toBe(true)
+    const xtyyAt = (mastery: number) => simulateServerBattle({
+      sceneTitle: '先天一阳破境', mode: 'SOLO_STORY', player: { ...hero, currentSectId: 'yideng' },
+      loadout: { ...emptyLoadout, ultSkillId: 'xiantian_yiyang' }, learnedSkills: { xiantian_yiyang: mastery },
+      enemyMain: { ...dummyEnemy, hp: 50_000, atk: 50 }, surviveRounds: 4, rng: () => 0.99, combatRng: () => 0.99,
+    })
+    expect(xtyyAt(2).events.some((e) => e.skillId === 'xiantian_yiyang')).toBe(true)
+    expect(xtyyAt(2).events.some((e) => e.effectSourceId === 'xiantian_yiyang' && e.statusApplied === '封穴')).toBe(false)
+    expect(xtyyAt(3).events.some((e) => e.effectSourceId === 'xiantian_yiyang' && e.statusApplied === '封穴')).toBe(true)
+
+    // 3. 南帝·纯阳枯荣禅：1~2 重无回合初全队清毒（ROUND_CLEANSE），3 重与 6 重解锁并保留
+    expect(resolveSkillForMastery(SKILLS.kurong_chunyang, 2).battleEffects?.some((e) => e.kind === 'ROUND_CLEANSE')).toBe(false)
+    expect(resolveSkillForMastery(SKILLS.kurong_chunyang, 3).battleEffects?.some((e) => e.kind === 'ROUND_CLEANSE')).toBe(true)
+    expect(resolveSkillForMastery(SKILLS.kurong_chunyang, 6).battleEffects?.some((e) => e.kind === 'ROUND_CLEANSE')).toBe(true)
+
+    // 4. 逆九阴·蛤蟆功：1~2 重不免疫封穴/眩晕，3 重与 6 重解锁并保留 CONTROL_IMMUNITY
+    expect(resolveSkillForMastery(SKILLS.nijiuyin_hama_gong, 2).battleEffects?.some((e) => e.kind === 'CONTROL_IMMUNITY')).toBe(false)
+    expect(resolveSkillForMastery(SKILLS.nijiuyin_hama_gong, 3).battleEffects?.some((e) => e.kind === 'CONTROL_IMMUNITY')).toBe(true)
+    expect(resolveSkillForMastery(SKILLS.nijiuyin_hama_gong, 6).battleEffects?.some((e) => e.kind === 'CONTROL_IMMUNITY')).toBe(true)
+    const sealAt = (mastery: number) => simulateServerBattle({
+      sceneTitle: '逆九阴免控破境', mode: 'SOLO_STORY', player: { ...hero, currentSectId: 'baituo' },
+      loadout: { ...emptyLoadout, innerSkillId: 'nijiuyin_hama_gong' }, learnedSkills: { nijiuyin_hama_gong: mastery },
+      enemyMain: { ...dummyEnemy, combat: { statusPulse: { every: 1, lastRound: 1, name: '封脉试招', rule: { status: 'SEAL', rounds: 1 } } } },
+      surviveRounds: 1, rng: () => 0.99, combatRng: () => 0.99,
+    })
+    expect(sealAt(2).events.some((e) => e.targetSlot === 'ALLY_MAIN' && e.statusApplied === '封穴')).toBe(true)
+    expect(sealAt(3).events.some((e) => e.targetSlot === 'ALLY_MAIN' && e.statusApplied === '封穴')).toBe(false)
+    expect(sealAt(6).events.some((e) => e.targetSlot === 'ALLY_MAIN' && e.statusApplied === '封穴')).toBe(false)
   })
 })

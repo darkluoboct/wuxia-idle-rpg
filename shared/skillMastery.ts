@@ -1,3 +1,4 @@
+import type { BattleEffect } from './battleEffects.ts'
 import { ITEMS, type SkillConfig } from './gameData.ts'
 import { huashanDay } from './huashan.ts'
 import { martialEffectiveness, type MartialSchoolMember } from './martialSchools.ts'
@@ -16,6 +17,8 @@ export interface SkillMasteryStage {
   shieldRendMultiplier?: number
   ultAreaMaxMpPercent?: number
   critBonus?: number
+  /** 达到该重数后累积解锁的额外战斗词条（更高重数自动继承） */
+  unlockEffects?: readonly BattleEffect[]
 }
 
 export const GROWTH_PROFILE_META: Record<SkillGrowthProfile, { label: string; shortLabel: string; desc: string }> = {
@@ -154,7 +157,15 @@ export function skillPowerAtMastery(skill: SkillConfig, mastery = 1, player?: Ma
 
 export function activeMasteryStage(skill: SkillConfig, mastery: number): SkillMasteryStage | undefined {
   const level = clampMastery(mastery)
-  return skill.masteryStages?.filter((stage) => stage.minMastery <= level).sort((a, b) => b.minMastery - a.minMastery)[0]
+  const reached = skill.masteryStages?.filter((stage) => stage.minMastery <= level).sort((a, b) => a.minMastery - b.minMastery)
+  if (!reached?.length) return undefined
+  let merged: SkillMasteryStage = { ...reached[0] }
+  const unlocked: BattleEffect[] = [...(reached[0].unlockEffects ?? [])]
+  for (const stage of reached.slice(1)) {
+    merged = { ...merged, ...stage }
+    if (stage.unlockEffects?.length) unlocked.push(...stage.unlockEffects)
+  }
+  return unlocked.length ? { ...merged, unlockEffects: unlocked } : merged
 }
 
 export function nextMasteryStage(skill: SkillConfig, mastery: number): SkillMasteryStage | undefined {
@@ -183,18 +194,24 @@ export function resolveSkillForMastery(skill: SkillConfig, mastery: number): Ski
   const stage = activeMasteryStage(skill, mastery)
   if (!stage) return skill
   const critBonus = stage.critBonus ?? skill.critBonus
-  const battleEffects = skill.battleEffects?.map((effect) => {
-    if (effect.kind === 'ARMOR_PENETRATION' && stage.armorPenetration !== undefined) {
-      return { ...effect, percent: stage.armorPenetration }
-    }
-    if (effect.kind === 'SHIELD_REND' && stage.shieldRendMultiplier !== undefined) {
-      return { ...effect, multiplier: stage.shieldRendMultiplier }
-    }
-    if (effect.kind === 'ULT_AREA_TRUE_DAMAGE' && stage.ultAreaMaxMpPercent !== undefined) {
-      return { ...effect, maxMpPercent: stage.ultAreaMaxMpPercent }
-    }
-    return effect
-  })
+  const unlocked = stage.unlockEffects ?? []
+  const battleEffects = skill.battleEffects || unlocked.length
+    ? [
+      ...(skill.battleEffects ?? []).map((effect) => {
+        if (effect.kind === 'ARMOR_PENETRATION' && stage.armorPenetration !== undefined) {
+          return { ...effect, percent: stage.armorPenetration }
+        }
+        if (effect.kind === 'SHIELD_REND' && stage.shieldRendMultiplier !== undefined) {
+          return { ...effect, multiplier: stage.shieldRendMultiplier }
+        }
+        if (effect.kind === 'ULT_AREA_TRUE_DAMAGE' && stage.ultAreaMaxMpPercent !== undefined) {
+          return { ...effect, maxMpPercent: stage.ultAreaMaxMpPercent }
+        }
+        return effect
+      }),
+      ...unlocked,
+    ]
+    : undefined
   return { ...skill, critBonus, battleEffects }
 }
 

@@ -145,7 +145,7 @@ export type BattleEffect =
   | { kind: 'ROUND_ENEMY_STATUS'; rule: BattleStatusRule; every?: number; leaderOnly?: true; requiresOuterSkillId?: string }
   | { kind: 'CLEANSE_CONTROL' }
   | { kind: 'FIRST_LEADER_CLEANSE'; status: ControlKind }
-  | { kind: 'ROUND_CLEANSE'; statuses?: readonly PeriodicKind[]; team?: true }
+  | { kind: 'ROUND_CLEANSE'; statuses?: readonly PeriodicKind[]; team?: true; chancePercent?: number }
   | { kind: 'ROUND_TEAM_RESTORE'; every: number; hpPercent: number }
   | { kind: 'CONTROL_IMMUNITY'; statuses?: readonly ControlKind[]; aboveHpPercent?: number }
   | { kind: 'STATUS_IMMUNITY'; status: ModifierStatus }
@@ -762,6 +762,7 @@ export function startStatusRound<T extends StatusTarget & Pick<EnemyBattleState,
       if (status) removeStatus(owner, status, round, events, effect)
     } else if (effect.kind === 'ROUND_CLEANSE') {
       if (effect.sourceType === 'INNER' && !effectsDuringAction(effects, owner, round).includes(effect)) continue
+      if (effect.chancePercent !== undefined && effect.chancePercent < 100 && rng() >= effect.chancePercent / 100) continue
       for (const target of effect.team ? allies : [owner]) {
         const status = !effect.statuses && Object.values(target.statuses ?? {}).find((entry) => !beneficialStatus(entry.rule.status))
         if (status) {
@@ -919,7 +920,11 @@ function scalePositiveStats(stats: BattleStatBonuses, percent: number): BattleSt
   return Object.fromEntries(Object.entries(stats).map(([key, value]) => [key, value < 0 ? value : value * percent / 100]))
 }
 
-function scaledMartialPassive(effect: ActiveEffect, percent: number): ActiveEffect {
+function round2(value: number) {
+  return Math.round(value * 100) / 100
+}
+
+export function scaledMartialPassive(effect: ActiveEffect, percent: number): ActiveEffect {
   if (percent === 100) return effect
   const scale = (amount: number) => amount * percent / 100
   switch (effect.kind) {
@@ -930,11 +935,14 @@ function scaledMartialPassive(effect: ActiveEffect, percent: number): ActiveEffe
     case 'ATTACK_LIFESTEAL':
     case 'STORE_INCOMING_DAMAGE':
     case 'OUTER_DAMAGE':
+    case 'COMPANION_DAMAGE':
     case 'PHYSICAL_DAMAGE_REDUCTION':
     case 'PERIODIC_REDUCTION':
       return { ...effect, percent: scale(effect.percent) }
     case 'HIT_RAGE':
-      return 'amount' in effect ? { ...effect, amount: Math.round(scale(effect.amount)) } : effect
+      return 'amount' in effect
+        ? { ...effect, amount: Math.round(scale(effect.amount)) }
+        : { ...effect, baseHitRagePercent: round2(scale(effect.baseHitRagePercent)) }
     case 'PERIODIC_ON_HIT':
       return { ...effect, rule: 'attackPercent' in effect.rule
         ? { ...effect.rule, attackPercent: scale(effect.rule.attackPercent) }
@@ -947,6 +955,34 @@ function scaledMartialPassive(effect: ActiveEffect, percent: number): ActiveEffe
       return { ...effect, hpPercent: scale(effect.hpPercent) }
     case 'HEAL':
       return { ...effect, amount: scale(effect.amount) }
+    case 'COMBAT_RAMP':
+      return {
+        ...effect,
+        ...(effect.startDamagePercent !== undefined && effect.startDamagePercent > 0
+          ? { startDamagePercent: round2(scale(effect.startDamagePercent)) } : {}),
+        ...(effect.damagePerRound !== undefined ? { damagePerRound: round2(scale(effect.damagePerRound)) } : {}),
+        ...(effect.critPerRound !== undefined ? { critPerRound: round2(scale(effect.critPerRound)) } : {}),
+        ...(effect.physReductionPercent !== undefined ? { physReductionPercent: round2(scale(effect.physReductionPercent)) } : {}),
+        ...(effect.healBonusPercent !== undefined ? { healBonusPercent: round2(scale(effect.healBonusPercent)) } : {}),
+      }
+    case 'ROUND_CLEANSE': {
+      const base = effect.chancePercent ?? 100
+      const chancePercent = Math.min(100, round2(scale(base)))
+      return chancePercent < 100 ? { ...effect, chancePercent } : effect
+    }
+    case 'OUTER_SHIELD_REND':
+      return { ...effect, multiplier: Math.max(1, round2(1 + (effect.multiplier - 1) * percent / 100)) }
+    case 'MELEE_RETALIATION':
+      return 'poisonRounds' in effect
+        ? { ...effect, reflectPercent: round2(scale(effect.reflectPercent)), poisonAttackPercent: round2(scale(effect.poisonAttackPercent)) }
+        : { ...effect, reflectPercent: round2(scale(effect.reflectPercent)) }
+    case 'OPENING_SURGE':
+      return {
+        ...effect,
+        ...(effect.damagePercent !== undefined && effect.damagePercent > 0 ? { damagePercent: round2(scale(effect.damagePercent)) } : {}),
+        ...(effect.speedPercent !== undefined && effect.speedPercent > 0 ? { speedPercent: round2(scale(effect.speedPercent)) } : {}),
+        ...(effect.critPoints !== undefined && effect.critPoints > 0 ? { critPoints: round2(scale(effect.critPoints)) } : {}),
+      }
     default:
       return effect
   }
@@ -1020,7 +1056,14 @@ export function resolveBattleLoadout(
     const resolvedSkill = resolveSkillForMastery(skill, mastery)
     const percent = martialEffectiveness(skill, player, freedom)
     const passives = effectsFrom(resolvedSkill, skill.slot === 'INNER' ? 'INNER' : undefined)
-    effects.push(...(skill.slot === 'INNER' ? passives.map((effect) => scaledMartialPassive(effect, percent * passiveScale)) : passives))
+    const scaleFactor = percent * passiveScale
+    effects.push(...(skill.slot === 'INNER'
+      ? passives.map((effect) => scaledMartialPassive(effect, scaleFactor))
+      : passives.map((effect) => (
+        effect.kind === 'OPENING_SURGE' || effect.kind === 'COMBAT_RAMP' || effect.kind === 'OUTER_SHIELD_REND'
+          ? scaledMartialPassive(effect, scaleFactor)
+          : effect
+      ))))
     if (skill.earlyFlatStats) {
       effects.push({
         kind: 'STAT_BONUS',
@@ -1588,7 +1631,7 @@ export function resolveIncomingPhysicalDamage(
     round: number; events: BattleEventDTO[];
     rng?: () => number; critical?: boolean; shieldMultiplier?: number; ordinaryCreature?: EnemyCombatConfig['creature'];
     attackerCombat?: EnemyCombatConfig; element?: DamageElement; bypassShield?: true; recordRewards?: boolean; outer?: boolean;
-    ignoreTriggeredProtection?: true;
+    ignoreTriggeredProtection?: true; outerOnlyStore?: true;
   },
 ) {
   const segments: RichSegment[] = []
@@ -1654,7 +1697,7 @@ export function resolveIncomingPhysicalDamage(
     damage = reduced
   }
   const hit = contact?.bypassShield ? { damage, shieldEvent: {}, segments: [] } : resolveShieldDamage(target, damage, targetHp, contact?.shieldMultiplier)
-  const store = storedDamageEffect(effects)
+  const store = contact?.outerOnlyStore && contact.outer === false ? undefined : storedDamageEffect(effects)
   const postShield = damage - (hit.shieldEvent.shieldAbsorbed ?? 0)
   const stored = store ? Math.round(postShield * store.percent / 100) : 0
   const log = [...segments, ...hit.segments]
@@ -1663,7 +1706,7 @@ export function resolveIncomingPhysicalDamage(
     log.push({ type: 'tag', text: `${store.sourceName} · 储劲 +${stored.toLocaleString()}（共 ${target.storedDamage.toLocaleString()}）`, tone: 'jade' })
   }
   const uncappedDamage = postShield - stored
-  return { ...hit, damage: stored > 0 ? Math.min(targetHp, uncappedDamage) : hit.damage, uncappedDamage, segments: log, poisonRecovery }
+  return { ...hit, damage: stored > 0 ? Math.min(targetHp, uncappedDamage) : hit.damage, uncappedDamage, stored, segments: log, poisonRecovery }
 }
 
 function rageRateBonus(amount: number, effects: readonly ActiveEffect[]) {
@@ -2069,7 +2112,7 @@ export function resolveAttackDamage(
   attacker?: { hp: number; maxHp: number; regularOuter: boolean; stance?: StanceType; outerForm?: AttackForm; shieldBypass?: StatusSource & { label?: string } },
   parryAbsorb = 0, round = 0, element = skill?.element,
   playerHit?: { stance: StanceType; critical: boolean; rng: () => number; events: BattleEventDTO[];
-    preview?: true; combat?: EnemyCombatConfig; outer?: boolean;
+    preview?: true; combat?: EnemyCombatConfig; outer?: boolean; outerOnlyStore?: true;
     shareDamage?: (damage: number, preview: boolean) => { damage: number; segments: RichSegment[] } },
 ) {
   const segments: RichSegment[] = []
@@ -2114,7 +2157,7 @@ export function resolveAttackDamage(
     const result = resolveIncomingPhysicalDamage(preview ? { ...target } : target, share?.damage ?? damage, targetHp, protection, playerHit.stance, 0, {
       round, events: preview ? [] : playerHit.events, rng,
       critical: playerHit.critical, shieldMultiplier: multiplier, element, attackerCombat: playerHit.combat,
-      bypassShield: bypass ? true : undefined, recordRewards: false, outer: playerHit.outer,
+      bypassShield: bypass ? true : undefined, recordRewards: false, outer: playerHit.outer, outerOnlyStore: playerHit.outerOnlyStore,
     })
     return share ? { ...result, segments: [...share.segments, ...result.segments] } : result
   } : undefined
@@ -2187,7 +2230,7 @@ export function resolveAttackDamage(
       text: `${shieldBypass.sourceName} · ${shieldBypass.label ?? '音律绕盾'} ${absorbed.toLocaleString()} · 增伤 +${Math.max(0, extra).toLocaleString()}`, tone: 'gold' })
   }
   return { uncappedDamage: hit.damage, ...hit, ignoredDefense: flatIgnored + percentIgnored, segments: [...segments, ...hit.segments],
-    poisonRecovery: defendedHit?.poisonRecovery }
+    ...(defendedHit?.stored ? { stored: defendedHit.stored } : {}), poisonRecovery: defendedHit?.poisonRecovery }
 }
 
 export function resolveTrueDamage(damage: number, target: EnemyBattleState, targetHp: number, effects: readonly ActiveEffect[], element?: DamageElement) {
@@ -2375,7 +2418,7 @@ export function transferLethalStatuses<T extends EnemyBattleState>(
 }
 
 export function resolveCastArea<T extends EnemyBattleState>(
-  unit: CombatUnitDTO, cast: { isUlt: boolean; skillId?: string; attack: number; level: number; stance?: StanceType; combat?: EnemyCombatConfig },
+  unit: CombatUnitDTO, cast: { isUlt: boolean; skillId?: string; attack: number; level: number; stance?: StanceType; combat?: EnemyCombatConfig; primary?: T; secondaryScale?: number },
   effects: readonly ActiveEffect[], enemies: Iterable<T>, hpOf: (enemy: T) => number,
   round: number, rng: () => number, events: BattleEventDTO[],
 ) {
@@ -2394,8 +2437,11 @@ export function resolveCastArea<T extends EnemyBattleState>(
   for (const target of enemies) {
     const targetHp = hpOf(target)
     if (targetHp <= 0) continue
-    const hit = ultimate || conversion ? resolveTrueDamage(amount, target, targetHp, damageEffects, ultimate ? undefined : effect.element)
-      : resolveAttackDamage(amount, target, targetHp, cast.level, undefined, damageEffects, undefined, 0, round, effect.element,
+    const targetAmount = cast.primary && target !== cast.primary && cast.secondaryScale !== undefined
+      ? Math.round(amount * cast.secondaryScale)
+      : amount
+    const hit = ultimate || conversion ? resolveTrueDamage(targetAmount, target, targetHp, damageEffects, ultimate ? undefined : effect.element)
+      : resolveAttackDamage(targetAmount, target, targetHp, cast.level, undefined, damageEffects, undefined, 0, round, effect.element,
         cast.stance ? { stance: cast.stance, combat: cast.combat, critical: false, outer: true, rng, events } : undefined)
     const hp = applyBonusDamage(conversion ?? effect, hit, target, {
       actorSlot: unit.slot, targetHp, round, label: ultimate ? (effect.label ?? '音律海啸') : conversion ? `${conversion.moveName} · ${effect.moveName}` : effect.moveName,
