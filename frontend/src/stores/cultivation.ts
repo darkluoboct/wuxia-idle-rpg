@@ -1,8 +1,6 @@
 import type { CultivationResult, IdleGain, LoadoutPresetDTO, RateBoostKind, TrialDropDTO } from '@/network/protocol'
 import { ACUPOINTS, MEDICINES, getMapHerbs, COMPANIONS, HERBS, SKILLS } from '@/config/gameData'
-import { gaibangSilverGain } from '../../../shared/gaibang.ts'
-import { cultivatePlayer, cultivationRate, cultivationRates, idleQiNumerator, karmaAfterEvent, startIdle } from '../../../shared/player.ts'
-import { IDLE_CAP_MS } from '../../../shared/trialStages.ts'
+import { computeIdleRewards, cultivatePlayer, cultivationRate, cultivationRates, idleQiNumerator, karmaAfterEvent, startIdle } from '../../../shared/player.ts'
 import { accrueSectChores, accrueWandererNotes, drawSectChores, drawWandererNotes, sectChoreLine, wandererNoteLine } from '../../../shared/sectDaily.ts'
 
 /** 离开超过一个时辰（两小时）才弹江湖邸报；不在场时有事发生则随时弹 */
@@ -33,7 +31,6 @@ export function useCultivation({
   const {
     onlineState,
     player,
-    effectiveQiPerHour,
     mockIdleRates,
     herbInventory,
     collectionBonus,
@@ -47,6 +44,10 @@ export function useCultivation({
   const { showToast, appendLog } = uiStore
   const { onOfflineSettled, logFeastIngredient } = companions
   const { markDaily } = playerStore
+
+  // 本地试玩沿用服务端相同的 BigInt 余数口径，切角色时重置
+  let localQiRemainder = 0
+  let localSilverRemainder = 0
 
   function getIdleRewards(now = Date.now()) {
     const live = onlineState.value
@@ -65,10 +66,13 @@ export function useCultivation({
         gainedSilver: snapshot.idlePreview.pendingSilver + gained(snapshot.soloSilverBasis ?? snapshot.soloQiPerHour, 'SILVER', 28n, 360_000_000n),
       }
     }
-    const elapsedSec = Math.max(60, Math.floor((now - player.value.lastSettleAt) / 1000))
-    const cappedHours = Math.min(IDLE_CAP_MS / 3_600_000, elapsedSec / 3600)
-    const gainedQi = Math.max(480, Math.round(effectiveQiPerHour.value * cappedHours))
-    const gainedSilver = gaibangSilverGain(player.value, Math.max(150, Math.round(Math.round(mockIdleRates.value.silverBasis * cappedHours) * 0.28)))
+    const { gainedQi, gainedSilver } = computeIdleRewards({
+      player: player.value,
+      now,
+      rate: mockIdleRates.value,
+      qiRemainder: localQiRemainder,
+      silverRemainder: localSilverRemainder,
+    })
     return { gainedQi, gainedSilver }
   }
 
@@ -96,8 +100,12 @@ export function useCultivation({
   function closeAwayReport() {
     awayReport.value = null
   }
-  // 换了角色或存档，上一位的邸报不再弹
-  watch(() => player.value.id, closeAwayReport)
+  // 换了角色或存档，上一位的邸报与本地余数清零
+  watch(() => player.value.id, () => {
+    closeAwayReport()
+    localQiRemainder = 0
+    localSilverRemainder = 0
+  })
 
   // 1. 惰性离线挂机收益结算（对应后端 POST /api/v1/cultivate/settle）
   function settleOfflineQi() {
@@ -117,7 +125,7 @@ export function useCultivation({
     }, () => {
       if (on ? !startIdle(player.value, Date.now()) : player.value.idleOff) return
       if (!on) {
-        settleLocally()
+        settleLocally(true)
         player.value.idleOff = true
       }
       announce()
@@ -153,7 +161,7 @@ export function useCultivation({
     openAwayReport(result, worldTime.value)
   }
 
-  function settleLocally() {
+  function settleLocally(stopping = false) {
     const now = Date.now()
     const since = player.value.lastReportAt ?? player.value.lastSettleAt
     player.value.lastReportAt = now
@@ -169,6 +177,9 @@ export function useCultivation({
       now,
     )
     if (wandererNotes) logWandererNotes(wandererNotes)
+    if (!stopping && !idle.gainedQi && !idle.gainedSilver && !patrol.drops?.length && !patrol.patrolBattles && !patrol.patrolCache) {
+      showToast('还没攒够可领的收益')
+    }
     markDaily('settle')
     openAwayReport({
       ...idle, ...patrol, ...(awards.length ? { xiangyang: awards } : {}),
@@ -179,24 +190,29 @@ export function useCultivation({
 
   function settleMockIdle(now: number, claim = false) {
     if (player.value.idleOff) {
-      player.value.lastSettleAt = now
+      player.value.lastSettleAt = Math.max(now, player.value.lastSettleAt)
       return { gainedQi: 0, gainedSilver: 0 }
     }
-    const elapsedSec = Math.max(0, Math.floor((now - player.value.lastSettleAt) / 1000))
-    const hours = Math.min(IDLE_CAP_MS / 3_600_000, elapsedSec / 3600)
-    const { gainedQi, gainedSilver } = claim ? getIdleRewards(now) : {
-      gainedQi: Math.round(mockIdleRates.value.qi * hours),
-      gainedSilver: gaibangSilverGain(player.value, Math.round(Math.round(mockIdleRates.value.silverBasis * hours) * 0.28)),
-    }
+    const elapsedMs = Math.max(0, now - player.value.lastSettleAt)
+    const elapsedSec = Math.floor(elapsedMs / 1000)
+    const { gainedQi, gainedSilver, qiRemainder, silverRemainder } = computeIdleRewards({
+      player: player.value,
+      now,
+      rate: mockIdleRates.value,
+      qiRemainder: localQiRemainder,
+      silverRemainder: localSilverRemainder,
+    })
+    localQiRemainder = qiRemainder
+    localSilverRemainder = silverRemainder
     player.value.qiExp += gainedQi
     player.value.silver += gainedSilver
-    accrueSectChores(player.value, now - player.value.lastSettleAt)
-    accrueWandererNotes(player.value, now - player.value.lastSettleAt)
-    player.value.lastSettleAt = now
+    accrueSectChores(player.value, elapsedMs)
+    accrueWandererNotes(player.value, elapsedMs)
+    player.value.lastSettleAt = Math.max(now, player.value.lastSettleAt)
     onOfflineSettled(elapsedSec)
 
-    // 巡历挂机顺路采获当前地图药材
-    const mapHerbs = claim ? getMapHerbs(player.value.currentMapId) : []
+    // 巡历挂机顺路采获当前地图药材（至少攒到挂机收益才采获，防 0 秒连点白嫖）
+    const mapHerbs = claim && (gainedQi > 0 || gainedSilver > 0) ? getMapHerbs(player.value.currentMapId) : []
     const gainedHerbList: string[] = []
     if (mapHerbs.length > 0) {
       const dropCount = Math.floor(Math.random() * 2) + 1

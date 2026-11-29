@@ -890,6 +890,7 @@ function performStrike(
     companion?: { sourceId: string; tag: string; moveName: string };
     schoolMember?: MartialSchoolMember;
     huashan?: true;
+    outerOnlyStore?: true;
     shareDamage?: (damage: number, preview: boolean) => { damage: number; segments: RichSegment[] };
     redirectDamage?: (damage: number) => number;
   },
@@ -1152,7 +1153,7 @@ function performStrike(
     }
     const hit = resolveAttackDamage(amount - split, recipient, targetHp, attackerLevel, skill, effects, attacker, parryAbsorb, round, skill?.element,
       guard ? { stance: strike.stance, critical, rng: guardRng, events, preview: preview ? true : undefined,
-        combat: strike.actor.combat, shareDamage: strike.shareDamage, outer } : undefined)
+        combat: strike.actor.combat, shareDamage: strike.shareDamage, outer, outerOnlyStore: strike.outerOnlyStore } : undefined)
     const piercing = split > 0 ? resolveTrueDamage(split, recipient, Math.max(0, targetHp - hit.damage), effects, skill?.element) : undefined
     return { hit, piercing, physicalBase: amount - split }
   }
@@ -1243,6 +1244,11 @@ function performStrike(
   const attackerAtk = currentAttack()
   const { hit, piercing, physicalBase } = hitAgainst(target)
   const redirected = !trueAttack && !trueStrike && hit.uncappedDamage > 0 ? strike.redirectDamage?.(hit.uncappedDamage) ?? 0 : 0
+  if (redirected > 0 && 'stored' in hit && (hit.stored ?? 0) > 0 && target.storedDamage) {
+    const keepRatio = Math.max(0, (hit.uncappedDamage - redirected) / hit.uncappedDamage)
+    const keepStored = Math.round(hit.stored! * keepRatio)
+    target.storedDamage = Math.max(0, target.storedDamage - (hit.stored! - keepStored))
+  }
   const directDamage = hit.uncappedDamage - redirected
   const fullyCovered = redirected > 0 && directDamage <= 0
   const beforeHit = guard && canCounterLethal(target, guard.saves, targetHp, directDamage, round)
@@ -3321,6 +3327,10 @@ export function simulateServerBattle(params: {
 type FighterSnapshot = { player: PlayerDTO; loadout: LoadoutPresetDTO; learnedSkills: Readonly<Record<string, number>>; bonus?: CollectionBonus }
 type DuelSnapshot = FighterSnapshot & { companionOf?: typeof defaultCompanionOf }
 
+/** 华山多人阵（1主+2伙伴）平衡系数：压制群攻副目标与全队增伤光环在 3v3 中的乘数溢出，不影响 1v1 与 PVE */
+const HUASHAN_AOE_SECONDARY_SCALE = 0.72
+const HUASHAN_COMPANION_AURA_SCALE = 0
+
 export function simulatePlayerDuel(params: {
   battleId: string; sceneTitle: string; mode: 'PVP_HUASHAN' | 'PVP_AMBUSH'; lineup: readonly [DuelSnapshot, DuelSnapshot];
   rng?: () => number; environment?: BattleEnvironment; escort?: true; huashan?: true;
@@ -3391,10 +3401,17 @@ export function simulatePlayerDuel(params: {
       }
       const support = effectsFrom({ id: view.id, name: view.assistSkillName, battleEffects: view.battleSupport })
       const attack = view.battleAttack
+      const companionShared = huashan
+        ? sharedCombat.flatMap((effect) => {
+          if (effect.kind !== 'TARGET_TRAIT_DAMAGE' || !effect.team) return [effect]
+          const scaled = Math.floor(effect.percent * HUASHAN_COMPANION_AURA_SCALE)
+          return scaled > 0 ? [{ ...effect, percent: scaled }] : []
+        })
+        : sharedCombat
       return prepareUnit(unit, stats, {
         level: player.level, agi: stats.agi, dodgeCap: stats.dodgeCap, stance: equipment.use?.stance ?? attack?.stance ?? loadout.stance,
         combat: { def: stats.def, alignment: COMPANIONS[view.id].alignment, karma: stats.attributes.karma, weapon: battleWeapon(equipment.weapon) },
-        effects: [...equipment.effects.filter((effect) => !isSharedCombatEffect(effect)), ...team, ...sharedCombat], support, attack: equipment.use?.outerSkillId
+        effects: [...equipment.effects.filter((effect) => !isSharedCombatEffect(effect)), ...team, ...companionShared], support, attack: equipment.use?.outerSkillId
           ? { ...attack, stance: equipment.use.stance ?? attack?.stance ?? loadout.stance, target: attack?.target ?? 'FRONT', everyRound: true }
           : attack,
         outer: SKILLS[equipment.use?.outerSkillId ?? attack?.skillId ?? ''], ultimate: equipment.ultimate, weapon: equipment.weapon,
@@ -3615,6 +3632,7 @@ export function simulatePlayerDuel(params: {
       companion: actor.unit.isPlayer ? undefined : { sourceId: attack.sourceId ?? extra?.sourceId ?? actor.unit.id,
         tag: attack.tag ?? '伙伴协战', moveName: extra?.moveName ?? skill.name },
       huashan,
+      outerOnlyStore: huashan && defenders.companions.length > 0 ? true : undefined,
       shareDamage: formation && ((damage, preview) => {
         const result = splitFormationDamage(formation, target, participants, damage, 0)
         if (!preview) shares = result.shares
@@ -3671,12 +3689,7 @@ export function simulatePlayerDuel(params: {
     if (formation) for (const { recipient, damage } of shares) {
       const { lost } = shareHit(actor, recipient, damage, formation, '分摊', round, hit.critical, skill)
       const protection = activeEffects(recipient, round)
-      if (formation.sharedRage && lost > 0) {
-        const rage = resolveHitRage(recipient.rage, 0, lost, protection, formation)
-        recipient.rage += rage.gained
-        if (rage.gained > 0) events.push({ round, type: 'EFFECT', actorSlot: recipient.unit.slot, targetSlot: recipient.unit.slot,
-          effectSourceId: formation.sourceId, rageDelta: rage.gained, segments: rage.segments })
-      }
+      // PVP 3v3 中每回合有 3 名敌方出手，阵图分摊旁击不额外触发全队受击回怒（仅受击主目标享有阵图回怒），防止全真无限大招滚雪球；PVE 与少室山保持原口径。
       actor.hp = resolveHitReflection(recipient.unit, actor, actor.hp, lost, protection, round, events)
       recipient.mp = recoverHitMp(recipient.unit, recipient.hp, recipient.mp, lost, protection, round, events)
     }
@@ -3799,12 +3812,15 @@ export function simulatePlayerDuel(params: {
           }
         }
       }
-      if (skill.area === 'ENEMIES') for (const target of living(opposition)) {
-        if (actor.hp <= 0) break
-        if (target !== initial && target.hp > 0) fire(skill, target, { areaHit: true, trueStrike })
+      if (skill.area === 'ENEMIES') {
+        const secondaryPower = huashan ? skillPowerAtMastery(skill, skillMasteryFrom(skill, actor.learnedSkills)) * HUASHAN_AOE_SECONDARY_SCALE : undefined
+        for (const target of living(opposition)) {
+          if (actor.hp <= 0) break
+          if (target !== initial && target.hp > 0) fire(skill, target, { areaHit: true, trueStrike, ...(secondaryPower !== undefined ? { power: secondaryPower } : {}) })
+        }
       }
       if (actor.hp > 0) for (const area of resolveCastArea(actor.unit, { isUlt: !!cast, skillId: cast ? skill.id : undefined, attack: dealtWith.attackerAtk,
-        level: actor.level, stance: actor.stance, combat: actor.combat }, attackingEffects, opposition.members, hpOf, round, rng, events)) area.target.hp = area.hp
+        level: actor.level, stance: actor.stance, combat: actor.combat, primary: initial, secondaryScale: huashan ? HUASHAN_AOE_SECONDARY_SCALE : undefined }, attackingEffects, opposition.members, hpOf, round, rng, events)) area.target.hp = area.hp
       if (canContinue() && actor.hp > 0) {
         const shot = dealtWith.critical && criticalShot(actor.critAction, rng)
         const nativeFollowUps = !actor.unit.isPlayer && !cast && !attack?.followUpShots &&
