@@ -19,8 +19,28 @@ export class ApiError extends Error {
   }
 }
 
+export interface WsConnectOptions {
+  heartbeatMs?: number
+  staleMs?: number
+  connectTimeoutMs?: number
+  onHeartbeat?: () => Promise<boolean>
+}
+
 class WuxiaApiClient {
   private ws: WebSocket | null = null
+  private wsHeartbeatTimer: ReturnType<typeof setInterval> | undefined
+  private wsConnectTimer: ReturnType<typeof setTimeout> | undefined
+
+  private clearWsTimers() {
+    if (this.wsHeartbeatTimer !== undefined) {
+      clearInterval(this.wsHeartbeatTimer)
+      this.wsHeartbeatTimer = undefined
+    }
+    if (this.wsConnectTimer !== undefined) {
+      clearTimeout(this.wsConnectTimer)
+      this.wsConnectTimer = undefined
+    }
+  }
 
   async request<T>(method: 'GET' | 'POST' | 'PUT', path: string, body?: unknown, requestId?: string): Promise<T> {
     const headers: Record<string, string> = {}
@@ -41,26 +61,89 @@ class WuxiaApiClient {
     return data as T
   }
 
-  connectWs(onEvent: (event: WsServerEvent) => void, onDisconnect: () => void) {
+  connectWs(onEvent: (event: WsServerEvent) => void, onDisconnect: () => void, options: WsConnectOptions = {}) {
     this.closeWs()
     const url = new URL('/ws', window.location.href)
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
     const socket = new WebSocket(url)
     this.ws = socket
+    const heartbeatMs = options.heartbeatMs ?? 30_000
+    const staleMs = options.staleMs ?? 60_000
+    const connectTimeoutMs = options.connectTimeoutMs ?? 10_000
+    let lastActivityAt = Date.now()
+    let probing = false
+    let closed = false
+
+    const finishDisconnect = () => {
+      if (closed || this.ws !== socket) return
+      closed = true
+      this.ws = null
+      this.clearWsTimers()
+      onDisconnect()
+    }
+
+    this.wsConnectTimer = setTimeout(() => {
+      if (this.ws !== socket || socket.readyState === WebSocket.OPEN) return
+      socket.close()
+      finishDisconnect()
+    }, connectTimeoutMs)
+
+    socket.onopen = () => {
+      if (this.ws !== socket) return
+      if (this.wsConnectTimer !== undefined) {
+        clearTimeout(this.wsConnectTimer)
+        this.wsConnectTimer = undefined
+      }
+      lastActivityAt = Date.now()
+      this.wsHeartbeatTimer = setInterval(() => {
+        if (this.ws !== socket) {
+          this.clearWsTimers()
+          return
+        }
+        if (typeof document !== 'undefined' && document.hidden) return
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          socket.close()
+          finishDisconnect()
+          return
+        }
+        if (socket.readyState !== WebSocket.OPEN) {
+          socket.close()
+          finishDisconnect()
+          return
+        }
+        if (!probing && Date.now() - lastActivityAt >= staleMs && options.onHeartbeat) {
+          probing = true
+          void options.onHeartbeat().then((alive) => {
+            if (this.ws !== socket) return
+            if (alive) lastActivityAt = Date.now()
+            else {
+              socket.close()
+              finishDisconnect()
+            }
+          }).catch(() => {
+            if (this.ws === socket) {
+              socket.close()
+              finishDisconnect()
+            }
+          }).finally(() => {
+            probing = false
+          })
+        }
+      }, heartbeatMs)
+    }
+
     socket.onmessage = (message) => {
       if (this.ws !== socket) return
+      lastActivityAt = Date.now()
       let event: WsServerEvent
       try { event = JSON.parse(message.data) as WsServerEvent } catch { return }
       onEvent(event)
     }
-    socket.onclose = () => {
-      if (this.ws !== socket) return
-      this.ws = null
-      onDisconnect()
-    }
+    socket.onclose = finishDisconnect
   }
 
   closeWs() {
+    this.clearWsTimers()
     const socket = this.ws
     this.ws = null
     socket?.close()

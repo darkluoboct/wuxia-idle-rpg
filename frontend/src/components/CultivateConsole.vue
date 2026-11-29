@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, onDeactivated, ref } from 'vue'
+import { computed, onDeactivated, onUnmounted, ref } from 'vue'
 import { LockKeyhole, Sparkles, Wind } from 'lucide-vue-next'
 import { useGameStore } from '@/stores/gameStore'
 import { SKILLS } from '@/config/gameData'
 import { skillGrowthInfo, skillTempoInfo } from '@/config/uiMeta'
 import { IS_MOCK_MODE } from '@/network/apiClient'
+import { calcNextLevelQi } from '../../../shared/battle.ts'
 import { boostPctOver, realmBreakChance } from '../../../shared/player.ts'
 import { boostLabel } from '../../../shared/admin.ts'
 import { activeMasteryStage } from '../../../shared/skillMastery.ts'
@@ -16,7 +17,15 @@ import { useGameClock } from '@/composables/useGameClock'
 
 const store = useGameStore()
 const usePill = ref(false)
-onDeactivated(() => { usePill.value = false })
+const batchLeveling = ref(false)
+const batchDone = ref(0)
+const batchTotal = ref(0)
+let batchCancelled = false
+onDeactivated(() => {
+  usePill.value = false
+  batchCancelled = true
+})
+onUnmounted(() => { batchCancelled = true })
 const usingPill = computed(() => usePill.value && store.pillCount > 0)
 
 const p = computed(() => store.player)
@@ -29,6 +38,40 @@ const breakRate = computed(() => nextRealm.value
   : 100)
 
 const expPct = computed(() => Math.min(100, Math.round(p.value.qiExp / Math.max(1, p.value.nextLevelQi) * 100)))
+const affordableLevels = computed(() => {
+  if (!canLevel.value) return 0
+  let qi = p.value.qiExp
+  let lv = p.value.level
+  let count = 0
+  const cap = store.currentRealm.maxLevel
+  while (lv < cap && count < 50) {
+    const need = lv === p.value.level ? p.value.nextLevelQi : calcNextLevelQi(lv)
+    if (qi < need) break
+    qi -= need
+    lv += 1
+    count += 1
+  }
+  return count
+})
+
+async function runBatchLevel(targetCount: number) {
+  if (batchLeveling.value || targetCount < 1) return
+  batchLeveling.value = true
+  batchCancelled = false
+  batchDone.value = 0
+  batchTotal.value = targetCount
+  try {
+    for (let i = 0; i < targetCount; i++) {
+      if (batchCancelled || !canLevel.value || store.canRetryOnline) break
+      const beforeLevel = p.value.level
+      await store.upgradeLevel()
+      if (p.value.level <= beforeLevel || store.canRetryOnline) break
+      batchDone.value = i + 1
+    }
+  } finally {
+    batchLeveling.value = false
+  }
+}
 const breakHint = computed(() => !nextRealm.value ? '下一境界尚未开放'
   : !atCap.value ? `达到 ${store.currentRealm.maxLevel} 级方可冲关`
     : missingPoint.value ? `请先在武库冲通「${missingPoint.value.name}」` : `突破到「${nextRealm.value.name}」，成功率 ${breakRate.value}%`)
@@ -110,7 +153,23 @@ function openSkill(id: string | null) {
     <section class="cultivate-income" aria-label="修行收益">
       <div class="cultivate-progress" :class="{ 'is-secondary': expPct < 85 && !canBreak }">
         <span>升级真气 <b>{{ p.qiExp.toLocaleString() }}</b> / {{ p.nextLevelQi.toLocaleString() }}</span>
-        <span class="flex items-center gap-1">{{ expPct }}% <InfoTip label="修行门槛" :text="`${levelHint} ${breakHint}`" /></span>
+        <span class="flex items-center gap-1">
+          <template v-if="batchLeveling">
+            <span class="text-gold tabular-nums" role="status">连升中 {{ batchDone }}/{{ batchTotal }}</span>
+            <button type="button" class="idle-stop" @click="batchCancelled = true">停止</button>
+          </template>
+          <template v-else-if="affordableLevels >= 2">
+            <button
+              type="button" class="idle-stop" :disabled="store.onlineActionBusy"
+              @click="runBatchLevel(Math.min(5, affordableLevels))"
+            >连升 ×{{ Math.min(5, affordableLevels) }}</button>
+            <button
+              v-if="affordableLevels > 5" type="button" class="idle-stop" :disabled="store.onlineActionBusy"
+              @click="runBatchLevel(affordableLevels)"
+            >一键升满 ×{{ affordableLevels }}</button>
+          </template>
+          {{ expPct }}% <InfoTip label="修行门槛" :text="`${levelHint} ${breakHint}`" />
+        </span>
         <div class="wuxia-meter qi-meter" role="progressbar" aria-label="角色升级进度" :aria-valuenow="expPct"><i :style="{ width: `${expPct}%` }" /></div>
       </div>
 
@@ -164,7 +223,7 @@ function openSkill(id: string | null) {
           <b>{{ store.pillCount }}</b>
         </button>
         <button class="hotbar-command" :class="{ 'anim-pulse-glow': canLevel }" aria-label="升级角色" :aria-description="levelHint"
-          :aria-busy="store.isSubmitting('/cultivate/progress', { action: 'level' })" :disabled="!canLevel || store.onlineActionBusy" @click="store.upgradeLevel()">
+          :aria-busy="store.isSubmitting('/cultivate/progress', { action: 'level' })" :disabled="!canLevel || batchLeveling || store.onlineActionBusy" @click="store.upgradeLevel()">
           <span class="font-brush">升级</span><small>{{ canLevel ? '可升级' : atCap ? '待突破' : `Lv.${p.level + 1}` }}</small>
         </button>
         <button

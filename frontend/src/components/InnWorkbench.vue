@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onUnmounted, ref } from 'vue'
 import { useGameStore } from '@/stores/gameStore'
 import { openToOrigin } from '../../../shared/origins.ts'
 import { innVisitDay } from '../../../shared/player.ts'
@@ -45,10 +45,11 @@ const REUNION_STEPS = [
   { k: 'GIFT', l: '以礼相邀' },
   { k: 'BATTLE', l: '了却前尘' },
 ] as const
-const stepIdx = (id: string) => REUNION_STEPS.findIndex((s) => s.k === store.reunionView(id).step)
+const reunionViews = computed(() => Object.fromEntries(store.reunionCandidates.map((id) => [id, store.reunionView(id)])))
+const stepIdx = (id: string) => REUNION_STEPS.findIndex((s) => s.k === (reunionViews.value[id]?.step ?? store.reunionView(id).step))
 const daysLeft = (id: string) => {
   const perDay = Object.values(REUNION_CLUE_SOURCES).reduce((s, x) => s + x.dailyCap, 0)
-  return Math.ceil((REUNION_CLUE_TARGET - store.reunionView(id).clues) / perDay)
+  return Math.ceil((REUNION_CLUE_TARGET - (reunionViews.value[id]?.clues ?? store.reunionView(id).clues)) / perDay)
 }
 const mapName = (id: string) => MAPS.find((x) => x.id === id)?.name.replace(/（.*?）/, '') ?? id
 const cookedToday = computed(() => store.feast.lastCookDay === innVisitDay(store.worldTime))
@@ -56,14 +57,56 @@ const cookedToday = computed(() => store.feast.lastCookDay === innVisitDay(store
 const fmtRate = (r: number) => (r >= 1 ? r.toFixed(2) : r.toFixed(3)) + '%'
 /** 伙伴当前形态视图（形态 / 资质已套用） */
 const view = (id: string) => store.companionOf(id)!
+const batchGifting = ref(false)
+const batchGiftDone = ref(0)
+const batchGiftTotal = ref(0)
+let batchGiftCancelled = false
+onUnmounted(() => { batchGiftCancelled = true })
+
 /** 送礼按钮是否可点：银两、今日次数、好感封顶三者都要满足 */
 function giftDisabled(id: string, favorite: boolean) {
   const left = store.giftsLeft(id)
   return (
-    store.onlineActionBusy || !canAfford(favorite ? INN_GIFT_COST : INN_TEA_COST) ||
+    batchGifting.value || store.onlineActionBusy || !canAfford(favorite ? INN_GIFT_COST : INN_TEA_COST) ||
     (favorite ? left.gift : left.tea) <= 0 ||
     (store.companionAffinity[id]?.affinity ?? 0) >= store.affinityCap
   )
+}
+
+function maxGiftBatch(id: string, favorite: boolean) {
+  const affinity = store.companionAffinity[id]?.affinity ?? 0
+  const room = store.affinityCap - affinity
+  if (room <= 0) return 0
+  const gain = Math.max(1, store.innGiftGain(id, favorite))
+  const byAffinity = Math.ceil(room / gain)
+  const cost = favorite ? INN_GIFT_COST : INN_TEA_COST
+  const bySilver = Math.floor(store.player.silver / cost)
+  const left = store.giftsLeft(id)
+  const byDaily = favorite ? left.gift : left.tea
+  return Math.max(0, Math.min(10, byAffinity, bySilver, Number.isFinite(byDaily) ? byDaily : 10))
+}
+
+async function runBatchGift(id: string, favorite: boolean, targetCount: number) {
+  if (batchGifting.value || targetCount < 1) return
+  batchGifting.value = true
+  batchGiftCancelled = false
+  batchGiftDone.value = 0
+  batchGiftTotal.value = targetCount
+  try {
+    for (let i = 0; i < targetCount; i++) {
+      if (batchGiftCancelled || store.canRetryOnline) break
+      const left = store.giftsLeft(id)
+      const cost = favorite ? INN_GIFT_COST : INN_TEA_COST
+      const beforeAffinity = store.companionAffinity[id]?.affinity ?? 0
+      if (!canAfford(cost) || (favorite ? left.gift : left.tea) <= 0 || beforeAffinity >= store.affinityCap) break
+      await store.giftCompanionInInn(id, favorite)
+      const afterAffinity = store.companionAffinity[id]?.affinity ?? 0
+      if (afterAffinity <= beforeAffinity || store.canRetryOnline) break
+      batchGiftDone.value = i + 1
+    }
+  } finally {
+    batchGifting.value = false
+  }
 }
 const leftLabel = (n: number) => (Number.isFinite(n) ? `今日余 ${n}` : '')
 function canAwaken(id: string) {
@@ -328,10 +371,19 @@ const questReady = computed(() => (hasFeast.value && !cookedToday.value && DISHE
         </div>
       </div>
       <footer v-if="store.companionAffinity[c.id]?.met" class="workbench-actions">
+                <span v-if="batchGifting" class="mr-auto flex items-center gap-2 text-xs text-gold tabular-nums" role="status">
+                  送礼中 {{ batchGiftDone }} / {{ batchGiftTotal }}
+                  <button type="button" class="btn btn-sm" @click="batchGiftCancelled = true">停止</button>
+                </span>
                 <button class="btn btn-sm min-h-[2.4rem] flex-col gap-0" :disabled="giftDisabled(c.id, false)" @click="store.giftCompanionInInn(c.id, false)">
                   <span>清茶</span><span class="whitespace-nowrap text-[0.75rem] text-ink3">{{ INN_TEA_COST }}两 · +{{ store.innGiftGain(c.id, false) }}</span>
                   <span v-if="leftLabel(store.giftsLeft(c.id).tea)" class="text-[0.75rem] text-ink3">{{ leftLabel(store.giftsLeft(c.id).tea) }}</span>
                 </button>
+                <button
+                  v-if="maxGiftBatch(c.id, false) >= 2" type="button" class="btn btn-sm"
+                  :disabled="giftDisabled(c.id, false)"
+                  @click="runBatchGift(c.id, false, Math.min(5, maxGiftBatch(c.id, false)))"
+                >清茶 ×{{ Math.min(5, maxGiftBatch(c.id, false)) }}</button>
                 <button
                   class="btn btn-sm btn-gold min-h-[2.4rem] flex-col gap-0" :class="willTrigger(c.id) ? 'anim-pulse-glow' : ''"
                   :disabled="giftDisabled(c.id, true)" @click="store.giftCompanionInInn(c.id, true)"
@@ -340,6 +392,16 @@ const questReady = computed(() => (hasFeast.value && !cookedToday.value && DISHE
                   <span class="whitespace-nowrap text-[0.75rem] opacity-80">{{ INN_GIFT_COST }}两 · +{{ store.innGiftGain(c.id, true) }}</span>
                   <span v-if="leftLabel(store.giftsLeft(c.id).gift)" class="text-[0.75rem] opacity-80">{{ leftLabel(store.giftsLeft(c.id).gift) }}</span>
                 </button>
+                <button
+                  v-if="maxGiftBatch(c.id, true) >= 2" type="button" class="btn btn-sm btn-gold"
+                  :disabled="giftDisabled(c.id, true)"
+                  @click="runBatchGift(c.id, true, Math.min(5, maxGiftBatch(c.id, true)))"
+                >厚礼 ×{{ Math.min(5, maxGiftBatch(c.id, true)) }}</button>
+                <button
+                  v-if="maxGiftBatch(c.id, true) > 5" type="button" class="btn btn-sm btn-gold"
+                  :disabled="giftDisabled(c.id, true)"
+                  @click="runBatchGift(c.id, true, maxGiftBatch(c.id, true))"
+                >一键厚礼 ×{{ maxGiftBatch(c.id, true) }}</button>
               <button
                 v-if="c.awakened && store.companionAffinity[c.id]?.form === 'base'"
                 class="btn btn-sm flex-col gap-0" :class="canAwaken(c.id) ? 'btn-seal anim-pulse-glow' : ''"

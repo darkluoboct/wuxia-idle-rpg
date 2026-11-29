@@ -58,6 +58,7 @@ export function useChat({ roomMapId }: { roomMapId: Ref<string | null> }) {
   const visible = (target: PublicChannel) => lines[target].filter((line) => line.system || !blockedIds.value.has(line.sender.id))
 
   let connection = 0
+  let threadSeq = 0
   let inboxUpdates: (() => void)[] | undefined
   function updateInbox(update: (replaying: boolean) => void) {
     update(false)
@@ -129,20 +130,26 @@ export function useChat({ roomMapId }: { roomMapId: Ref<string | null> }) {
 
   /** 打开与某人的私聊；手机上顺带打开传音面板 */
   async function openThread(target: Peer) {
+    const req = ++threadSeq
     selectChannel('PRIVATE')
     peer.value = target
     thread.value = []
-    if (window.matchMedia('(max-width: 767px)').matches) ui.mobileDrawer = 'CHAT'
+    if (typeof window !== 'undefined' && window.matchMedia?.('(max-width: 767px)').matches) ui.mobileDrawer = 'CHAT'
     if (IS_MOCK_MODE) return
     try {
-      thread.value = await apiClient.request<ChatMessageDTO[]>('GET', `/chat/private/${target.id}`)
+      const history = await apiClient.request<ChatMessageDTO[]>('GET', `/chat/private/${target.id}`)
+      if (req !== threadSeq || peer.value?.id !== target.id) return
+      const merged = new Map([...history, ...thread.value].map((msg) => [msg.id, msg]))
+      thread.value = keep([...merged.values()].sort((a, b) => a.sentAt - b.sentAt))
       if (conversations.value.some((entry) => entry.peer.id === target.id && entry.unread)) markRead(target)
     } catch (error) {
+      if (req !== threadSeq || peer.value?.id !== target.id) return
       showError(error, '私聊记录暂时读不到')
     }
   }
 
   function closeThread() {
+    threadSeq++
     peer.value = null
     thread.value = []
   }
@@ -191,7 +198,9 @@ export function useChat({ roomMapId }: { roomMapId: Ref<string | null> }) {
     const mine = message.sender.id === player.value.id
     const other: Peer = mine ? message.to! : { id: message.sender.id, nickname: message.sender.nickname }
     const reading = watching('PRIVATE') && peer.value?.id === other.id
-    if (peer.value?.id === other.id) thread.value = [...thread.value, message]
+    if (peer.value?.id === other.id && !thread.value.some(({ id }) => id === message.id)) {
+      thread.value = keep([...thread.value, message])
+    }
     updateInbox((replaying) => {
       const previous = conversations.value.find((entry) => entry.peer.id === other.id)
       if (replaying && previous && BigInt(previous.last.id) >= BigInt(message.id)) return

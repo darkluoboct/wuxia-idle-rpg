@@ -1,4 +1,4 @@
-import { computed, onScopeDispose, ref } from 'vue'
+import { computed, onScopeDispose, ref, watch } from 'vue'
 import type { BattleEventDTO, BattleReportDTO, CombatUnitDTO, RichSegment } from '@/network/protocol'
 import { COMPANIONS, ITEMS, SKILLS } from '@/config/gameData'
 import { STANCE_META } from '@/config/uiMeta'
@@ -28,8 +28,9 @@ export function useBattlePlayback({ claimNodeFirstClear, onStoryNodeWon, playPen
   const { player } = storeToRefs(playerStore)
   const { learnSkill, gainItem, markDaily } = playerStore
   const uiStore = useGameUiStore()
-  const { mobileDrawer } = storeToRefs(uiStore)
-  const { appendLog, showToast } = uiStore
+  const { mobileDrawer, battleSpeed, isBattlePaused } = storeToRefs(uiStore)
+  const { appendLog, showToast, setBattleSpeed, toggleBattlePause } = uiStore
+  const stepDelayMs = () => Math.max(80, Math.round(BATTLE_STEP_MS / battleSpeed.value))
 
   // 战斗回放播放器状态与破屏书法招式/飘字状态
   const activeBattle = ref<BattleReportDTO | null>(null)
@@ -53,7 +54,30 @@ export function useBattlePlayback({ claimNodeFirstClear, onStoryNodeWon, playPen
   let battleStaging: BattleStaging | undefined
   let localBattle = false
   let allowLocalEffectLoot = false
-  onScopeDispose(() => { if (battleTimer) clearTimeout(battleTimer) })
+  onScopeDispose(() => {
+    if (battleTimer) clearTimeout(battleTimer)
+    battleTimer = null
+  })
+
+  watch(isBattlePaused, (paused) => {
+    if (paused) {
+      if (battleTimer) {
+        clearTimeout(battleTimer)
+        battleTimer = null
+      }
+      return
+    }
+    if (activeBattle.value && isBattlePlaying.value && !battleTimer) {
+      stepNextBattleEvent()
+    }
+  })
+
+  watch(battleSpeed, () => {
+    if (activeBattle.value && isBattlePlaying.value && !isBattlePaused.value && battleTimer) {
+      clearTimeout(battleTimer)
+      battleTimer = setTimeout(stepNextBattleEvent, stepDelayMs())
+    }
+  })
 
   // ==================== 战斗播放器引擎 ====================
   const initialUnitState = (unit: CombatUnitDTO) => ({
@@ -83,7 +107,10 @@ export function useBattlePlayback({ claimNodeFirstClear, onStoryNodeWon, playPen
     staging?: BattleStaging,
     allowEffectLoot = false,
   ) {
-    if (battleTimer) clearTimeout(battleTimer)
+    if (battleTimer) {
+      clearTimeout(battleTimer)
+      battleTimer = null
+    }
     staging?.prepare?.(report)
     battleStaging = staging
     localBattle = local
@@ -95,6 +122,7 @@ export function useBattlePlayback({ claimNodeFirstClear, onStoryNodeWon, playPen
     activeChapterId = storyNodeId
     battleOnWin = onWin
     battleEventCursor.value = 0
+    isBattlePaused.value = false
     isBattlePlaying.value = true
     slashBanner.value = null
     floatingPopups.value = {}
@@ -127,6 +155,7 @@ export function useBattlePlayback({ claimNodeFirstClear, onStoryNodeWon, playPen
   }
 
   function stepNextBattleEvent() {
+    battleTimer = null
     if (!activeBattle.value) return
     if (battleEventCursor.value >= activeBattle.value.events.length) {
       finishBattleSettlement()
@@ -145,15 +174,16 @@ export function useBattlePlayback({ claimNodeFirstClear, onStoryNodeWon, playPen
 
     // 破屏水墨书法招式横幅驱动
     const actorUnit = battleUnits.value.find((unit) => unit.slot === ev.actorSlot)
+    const allyPrefix = activeBattle.value.perspective ?? 'ALLY'
     if (ev.trueStrikeSourceId === 'jiuyin_sanskrit') {
       slashBanner.value = { text: '阴阳相济', sub: `${actorUnit?.name ?? '侠客'} · ${ev.skillName ?? '出招'}`,
-        isUlt: true, isAlly: ev.actorSlot.startsWith(activeBattle.value.perspective ?? 'ALLY'), key: frameKey, sanskrit: true }
+        isUlt: true, isAlly: ev.actorSlot.startsWith(allyPrefix), key: frameKey, sanskrit: true }
     } else if (ev.skillName) {
       slashBanner.value = {
         text: ev.skillName,
         sub: `${actorUnit?.name ?? '侠客'} · ${ev.isUlt ? '使出绝技' : ev.type === 'ASSIST_ATTACK' ? '伙伴追击' : '出招'}`,
         isUlt: !!ev.isUlt,
-        isAlly: ev.actorSlot.startsWith('ALLY'),
+        isAlly: ev.actorSlot.startsWith(allyPrefix),
         key: frameKey,
       }
     } else if (ev.type === 'STANCE_CLASH') {
@@ -213,12 +243,18 @@ export function useBattlePlayback({ claimNodeFirstClear, onStoryNodeWon, playPen
 
     applyBattleEvent(ev)
 
-    battleTimer = setTimeout(stepNextBattleEvent, BATTLE_STEP_MS)
+    if (!isBattlePaused.value) {
+      battleTimer = setTimeout(stepNextBattleEvent, stepDelayMs())
+    }
   }
 
   function skipBattleToEnd() {
     if (!activeBattle.value) return
-    if (battleTimer) clearTimeout(battleTimer)
+    if (battleTimer) {
+      clearTimeout(battleTimer)
+      battleTimer = null
+    }
+    isBattlePaused.value = false
     while (battleEventCursor.value < activeBattle.value.events.length) {
       const ev = activeBattle.value.events[battleEventCursor.value]
       battleEventCursor.value += 1
@@ -230,6 +266,7 @@ export function useBattlePlayback({ claimNodeFirstClear, onStoryNodeWon, playPen
   function finishBattleSettlement() {
     if (!activeBattle.value || !isBattlePlaying.value) return
     isBattlePlaying.value = false
+    isBattlePaused.value = false
     slashBanner.value = null
     floatingPopups.value = {}
     const report = activeBattle.value
@@ -307,7 +344,10 @@ export function useBattlePlayback({ claimNodeFirstClear, onStoryNodeWon, playPen
   }
 
   function closeBattleStage() {
-    if (battleTimer) clearTimeout(battleTimer)
+    if (battleTimer) {
+      clearTimeout(battleTimer)
+      battleTimer = null
+    }
     activeBattle.value = null
     battleOpponentEntry.value = undefined
     activeChapterId = null
@@ -315,6 +355,7 @@ export function useBattlePlayback({ claimNodeFirstClear, onStoryNodeWon, playPen
     battleStaging = undefined
     allowLocalEffectLoot = false
     isBattlePlaying.value = false
+    isBattlePaused.value = false
     slashBanner.value = null
     floatingPopups.value = {}
     playPendingDuel()
@@ -322,6 +363,10 @@ export function useBattlePlayback({ claimNodeFirstClear, onStoryNodeWon, playPen
 
   return {
     isBattlePlaying,
+    battleSpeed,
+    isBattlePaused,
+    setBattleSpeed,
+    toggleBattlePause,
     startBattlePlayback,
     startLocalBattle,
     activeBattle,

@@ -177,7 +177,7 @@ function changeWeapon(id: string, event: Event) {
       <div class="squad-bonds-body">
         <section>
           <h3 class="sec-title mb-2">伙伴搭档</h3>
-          <div class="grid grid-cols-3 gap-2">
+          <div class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
             <article v-for="synergy in synergies" :key="synergy.id" class="well flex flex-col gap-1.5 p-3" :class="{ 'border-gold': synergy.active }">
               <div class="flex items-center justify-between gap-2">
                 <b class="font-brush text-lg" :class="{ 'text-gold': synergy.active }">{{ synergy.name }}</b>
@@ -197,7 +197,7 @@ function changeWeapon(id: string, event: Event) {
 
         <section v-if="IS_MOCK_MODE" class="mt-3">
           <h3 class="sec-title mb-2">收集羁绊 <span class="text-xs font-sans tracking-normal text-ink3">伙伴入队即计入人数，无需同队</span></h3>
-          <div class="grid grid-cols-3 gap-2">
+          <div class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
             <article v-for="bond in store.setBonusStates" :key="bond.set.id" class="well flex flex-col gap-2 p-3" :class="{ 'border-gold': bond.tier }">
               <div class="flex items-center justify-between gap-2">
                 <b class="font-brush text-lg" :class="{ 'text-gold': bond.tier }">{{ bond.set.name }}</b>
@@ -377,4 +377,28 @@ function changeWeapon(id: string, event: Event) {
 .squad-bonds summary:hover { background: var(--gold-faint); color: var(--gold); }
 .squad-bonds[open] summary > svg { transform: rotate(180deg); }
 .squad-bonds-body { max-height: 13rem; overflow-y: auto; border-top: 1px solid var(--line); padding: .75rem; }
+@media (max-width: 767px) {
+  .squad-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto auto;
+    overflow-y: auto;
+    gap: .55rem;
+  }
+  .squad-roster { max-height: 11.5rem; }
+  .squad-roster-heading { padding: .5rem .65rem; }
+  .squad-list { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: .35rem; }
+  .squad-profile { grid-template-columns: minmax(0, 1fr); }
+  .squad-portrait { border-right: 0; border-bottom: 1px solid var(--line); }
+  .squad-portrait-art { padding: .55rem .5rem .4rem; }
+  .squad-portrait-art :deep(img), .squad-portrait-art :deep(svg) { max-height: 12rem; }
+  .squad-portrait figcaption { padding: .5rem .6rem; font-size: .8rem; }
+  .squad-dossier { padding-inline: .75rem; }
+  .squad-identity { flex-wrap: wrap; gap: .5rem; padding-block: .65rem .5rem; }
+  .squad-name { font-size: 1.75rem; }
+  .squad-readout { overflow-y: visible; padding-block: .65rem; }
+  .squad-readout :deep(.combat-stats) { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .25rem .65rem; }
+  .squad-attributes { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .25rem; }
+  .squad-orders { flex-wrap: wrap; gap: .55rem; }
+  .squad-weapon { width: 100%; }
+}
 </style>

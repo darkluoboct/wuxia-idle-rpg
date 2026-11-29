@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useGameStore } from '@/stores/gameStore'
 import { usePlayerStore } from '@/stores/playerStore'
+import { useInterfacePrefs } from '@/stores/interfacePrefs'
 import { useGameClock } from '@/composables/useGameClock'
 import { BATTLE_STEP_MS } from '@/stores/battlePlayback'
 import type { CombatUnitDTO, RateBoostKind } from '@/network/protocol'
@@ -19,6 +20,7 @@ import PortraitCard from './PortraitCard.vue'
  */
 const store = useGameStore()
 const playerStore = usePlayerStore()
+const prefs = useInterfacePrefs()
 const gameClock = useGameClock()
 
 /** 打完至少留给战果的时间；战斗太长时直接跳到结果 */
@@ -117,10 +119,55 @@ const beat = computed<(PatrolBeat & { key: string; impact: number; ko: boolean }
   return { ...current, key: `${battleNo.value}:${step.value}`, impact: current.ult ? ULT_IMPACT_MS : IMPACT_MS, ko }
 })
 
-// 冲刺、击退、震屏与击飞用 Web Animations 播：位移量要量出来，播完不留痕迹；对手登场是 CSS 动画
+// 冲刺、击退、震屏与击飞用 Web Animations 播：通过 ResizeObserver 缓存尺寸，避免每秒强制同步回流
 const fieldEl = ref<HTMLElement>()
 const reduceMotion = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
-watch(() => beat.value?.key, () => { if (visible.value && beat.value && !reduceMotion) play(beat.value) }, { flush: 'post' })
+const layoutCache = { scale: 1, centers: {} as Record<string, number>, widths: {} as Record<string, number> }
+let resizeObserver: ResizeObserver | undefined
+
+function measureField() {
+  const field = fieldEl.value
+  if (!field) return
+  const fieldRect = field.getBoundingClientRect()
+  const scale = field.offsetWidth ? fieldRect.width / field.offsetWidth || 1 : 1
+  layoutCache.scale = scale
+  const centers: Record<string, number> = {}
+  const widths: Record<string, number> = {}
+  for (const unit of field.querySelectorAll<HTMLElement>('[data-slot]')) {
+    const slot = unit.dataset.slot
+    if (!slot) continue
+    const figure = unit.querySelector<HTMLElement>('[data-figure]') ?? unit
+    const rect = figure.getBoundingClientRect()
+    centers[slot] = (rect.left + rect.width / 2) / scale
+    widths[slot] = rect.width / scale
+  }
+  layoutCache.centers = centers
+  layoutCache.widths = widths
+}
+
+watch(fieldEl, (el) => {
+  resizeObserver?.disconnect()
+  resizeObserver = undefined
+  if (!el) return
+  measureField()
+  if (typeof ResizeObserver !== 'undefined') {
+    resizeObserver = new ResizeObserver(measureField)
+    resizeObserver.observe(el)
+  }
+}, { flush: 'post' })
+
+watch(() => units.value.map((u) => u.unit.slot).join(','), () => {
+  if (fieldEl.value) measureField()
+}, { flush: 'post' })
+
+onUnmounted(() => {
+  resizeObserver?.disconnect()
+  resizeObserver = undefined
+})
+
+watch(() => beat.value?.key, () => {
+  if (visible.value && beat.value && !reduceMotion && prefs.sceneMotion) play(beat.value)
+}, { flush: 'post' })
 
 function unitEl(slot: string | undefined) {
   return slot ? fieldEl.value?.querySelector<HTMLElement>(`[data-slot="${slot}"]`) ?? undefined : undefined
@@ -133,18 +180,24 @@ function figureEl(slot: string | undefined) {
 function play(current: NonNullable<typeof beat.value>) {
   const field = fieldEl.value
   if (!field?.animate) return
-  const scale = field.getBoundingClientRect().width / field.offsetWidth || 1
-  const box = (el: HTMLElement) => el.getBoundingClientRect()
-  const centre = (el: HTMLElement) => (box(el).left + box(el).width / 2) / scale
+  if ((current.attacker && layoutCache.centers[current.attacker] === undefined)
+    || (current.target && layoutCache.centers[current.target] === undefined)) {
+    measureField()
+  }
   const actor = figureEl(current.attacker)
   const target = figureEl(current.target)
-  const away = target && actor ? Math.sign(centre(target) - centre(actor)) || 1 : current.target?.startsWith('ENEMY') ? 1 : -1
+  const actorCenter = current.attacker ? layoutCache.centers[current.attacker] : undefined
+  const targetCenter = current.target ? layoutCache.centers[current.target] : undefined
+  const targetWidth = (current.target ? layoutCache.widths[current.target] : undefined) ?? 80
+  const away = targetCenter !== undefined && actorCenter !== undefined
+    ? Math.sign(targetCenter - actorCenter) || 1
+    : current.target?.startsWith('ENEMY') ? 1 : -1
   const timing = { easing: 'cubic-bezier(.3,.7,.2,1)' }
 
-  if (actor && target && actor !== target) {
-    const gap = centre(target) - centre(actor)
+  if (actor && target && actor !== target && actorCenter !== undefined && targetCenter !== undefined) {
+    const gap = targetCenter - actorCenter
     const sameSide = current.attacker?.slice(0, 4) === current.target?.slice(0, 4)
-    const reach = sameSide ? gap * .6 : gap - Math.sign(gap) * (box(target).width / scale) * .62
+    const reach = sameSide ? gap * .6 : gap - Math.sign(gap) * targetWidth * .62
     const at = `translateX(${reach}px)`
     actor.animate(current.ult
       ? [{ transform: 'none', zIndex: 3 }, { transform: `translateX(${-Math.sign(gap) * 8}px) scale(1.06)`, filter: 'drop-shadow(0 0 10px #ffd27a)', offset: .32, zIndex: 3 },

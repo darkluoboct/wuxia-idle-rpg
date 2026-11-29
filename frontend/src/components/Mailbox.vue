@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ChevronLeft, ChevronRight, Mail } from 'lucide-vue-next'
 import { useGameStore } from '@/stores/gameStore'
+import { IS_MOCK_MODE } from '@/network/apiClient'
 import { mailAttachmentText } from '../../../shared/admin.ts'
 import RewardTray from './RewardTray.vue'
 
@@ -10,6 +11,33 @@ const store = useGameStore()
 const dialog = ref<HTMLDialogElement>()
 const selected = defineModel<string>('selected', { required: true })
 const loading = ref(true)
+const claimingAll = ref(false)
+const claimDone = ref(0)
+const claimTotal = ref(0)
+let cancelled = false
+const unclaimedMails = computed(() => store.mails.filter((entry) => !entry.claimed))
+
+async function claimAllMails() {
+  const targets = [...unclaimedMails.value]
+  if (claimingAll.value || !targets.length) return
+  claimingAll.value = true
+  cancelled = false
+  claimDone.value = 0
+  claimTotal.value = targets.length
+  try {
+    for (const letter of targets) {
+      if (cancelled || store.canRetryOnline) break
+      const beforeRevision = store.onlineRevision
+      await store.claimMail(letter)
+      if (store.canRetryOnline) break
+      if (!IS_MOCK_MODE && store.onlineRevision === beforeRevision) break
+      claimDone.value += 1
+    }
+    await store.refreshMail()
+  } finally {
+    claimingAll.value = false
+  }
+}
 watch(() => store.mails, (letters) => {
   if (!letters.some((letter) => letter.id === selected.value)) {
     selected.value = (letters.find((letter) => !letter.claimed) ?? letters[0])?.id ?? ''
@@ -28,7 +56,10 @@ onMounted(async () => {
   await store.refreshMail()
   loading.value = false
 })
-onBeforeUnmount(() => dialog.value?.close())
+onBeforeUnmount(() => {
+  cancelled = true
+  dialog.value?.close()
+})
 </script>
 
 <template>
@@ -53,9 +84,15 @@ onBeforeUnmount(() => dialog.value?.close())
         <footer class="letter-actions">
           <div><p>{{ hasAttachments ? (mail.claimed ? '附件已领取' : '附件待领取') : (mail.claimed ? '已读' : '未读') }}</p>
             <small>{{ date.format(mail.expiresAt) }} 前有效</small></div>
-          <button v-if="!mail.claimed" class="btn btn-seal" :aria-busy="store.isSubmitting('/mail', { mailId: mail.id })"
-            :disabled="store.onlineActionBusy" @click="store.claimMail(mail)">{{ hasAttachments ? '领取附件' : '标为已读' }}</button>
-          <button v-else-if="bagItem" class="btn btn-gold" @click="emit('bag', bagItem)">在背包中查看</button>
+          <div class="flex flex-wrap items-center gap-2">
+            <button
+              v-if="unclaimedMails.length > 1 || claimingAll" type="button" class="btn btn-gold"
+              :disabled="claimingAll || store.onlineActionBusy" @click="claimAllMails"
+            >{{ claimingAll ? `领取中 ${claimDone}/${claimTotal}` : `一键全部领取 (${unclaimedMails.length})` }}</button>
+            <button v-if="!mail.claimed" class="btn btn-seal" :aria-busy="store.isSubmitting('/mail', { mailId: mail.id })"
+              :disabled="claimingAll || store.onlineActionBusy" @click="store.claimMail(mail)">{{ hasAttachments ? '领取附件' : '标为已读' }}</button>
+            <button v-else-if="bagItem" class="btn btn-gold" @click="emit('bag', bagItem)">在背包中查看</button>
+          </div>
         </footer>
       </template>
       <p v-else class="letter-empty" role="status">{{ loading ? '正在收信…' : '还没有来信。' }}</p>

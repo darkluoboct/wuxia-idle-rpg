@@ -60,4 +60,15 @@ onBeforeUnmount(() => dialog.value?.close())
 .journal-figure img { width: 100%; height: min(21vh,11rem); object-fit: contain; }.journal-figure figcaption { font-size: .8rem; color: var(--ink-2); }
 .journal-actions { flex: none; justify-content: end; padding-top: .45rem; border-top: 1px solid var(--line); }.journal-actions small { margin-right: auto; }
 .journal-sheet .reward-tray { max-height: 34%; overflow: auto; flex: none; }
+@media (max-width: 767px) {
+  .journal-frame { padding: .6rem .65rem; gap: .5rem; }
+  .journal-columns { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: .5rem; }
+  .journal-list { display: flex; flex-wrap: nowrap; gap: .35rem; overflow-x: auto; overflow-y: hidden; padding: .4rem; }
+  .journal-list .sec-title { display: none; }
+  .journal-row { flex: 0 0 auto; width: auto; min-width: 6.5rem; padding: .42rem .6rem; border: 1px solid var(--line); border-radius: 3px; }
+  .journal-sheet { padding: .65rem; }
+  .journal-figure { width: min(34%, 7.5rem); margin: .2rem 0 .4rem .6rem; }
+  .journal-scroll h2 { font-size: 1.55rem; }
+  .journal-actions { flex-wrap: wrap; }
+}
 </style>

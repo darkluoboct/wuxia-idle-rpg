@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { useGameStore } from '@/stores/gameStore'
 import { IS_MOCK_MODE } from '@/network/apiClient'
 import { HERBS, MAPS, MEDICINES, PILL_RECIPES, getMapHerbs, type HerbConfig, type PillRecipeConfig } from '@/config/gameData'
@@ -55,9 +55,67 @@ function herbAction(herb: HerbConfig) {
   if (herb.mapId === store.player.currentMapId) return store.forageHerbs(herb.mapId)
   return store.travelTo(herb.mapId)
 }
+const batchKind = ref<'forage' | 'craft' | null>(null)
+const batchDone = ref(0)
+const batchTotal = ref(0)
+let batchCancelled = false
+onUnmounted(() => { batchCancelled = true })
+const batchBusy = computed(() => batchKind.value !== null)
+
+const maxForageCount = computed(() => Math.min(10, Math.floor(store.player.qiExp / FORAGE_QI_COST)))
+
+function maxCraftable(recipe: PillRecipeConfig) {
+  if (!canCraftRecipe(recipe)) return 0
+  const byQi = recipe.costQi > 0 ? Math.floor(store.player.qiExp / recipe.costQi) : 10
+  const bySilver = recipe.costSilver > 0 ? Math.floor(store.player.silver / recipe.costSilver) : 10
+  const byHerbs = recipe.requiredHerbs.reduce((min, req) => Math.min(min, Math.floor((store.herbInventory[req.herbId] ?? 0) / req.count)), 10)
+  return Math.max(0, Math.min(10, byQi, bySilver, byHerbs))
+}
+
+async function runBatchForage(targetCount: number) {
+  if (batchBusy.value || targetCount < 1) return
+  batchKind.value = 'forage'
+  batchCancelled = false
+  batchDone.value = 0
+  batchTotal.value = targetCount
+  try {
+    for (let i = 0; i < targetCount; i++) {
+      if (batchCancelled || store.canRetryOnline || !currentMapHerbs.value.length) break
+      if (store.player.qiExp < FORAGE_QI_COST || !!store.journeyMap) break
+      const beforeQi = store.player.qiExp
+      await store.forageHerbs()
+      if (store.player.qiExp === beforeQi || store.canRetryOnline) break
+      batchDone.value = i + 1
+    }
+  } finally {
+    batchKind.value = null
+  }
+}
+
+async function runBatchCraft(recipeId: string, targetCount: number) {
+  if (batchBusy.value || targetCount < 1) return
+  batchKind.value = 'craft'
+  batchCancelled = false
+  batchDone.value = 0
+  batchTotal.value = targetCount
+  try {
+    for (let i = 0; i < targetCount; i++) {
+      const recipe = recipeForPlayer(PILL_RECIPES[recipeId], store.player)
+      if (batchCancelled || store.canRetryOnline || !canCraftRecipe(recipe)) break
+      const beforeQi = store.player.qiExp
+      const beforeSilver = store.player.silver
+      await store.refinePill(recipeId)
+      if ((store.player.qiExp === beforeQi && store.player.silver === beforeSilver) || store.canRetryOnline) break
+      batchDone.value = i + 1
+    }
+  } finally {
+    batchKind.value = null
+  }
+}
+
 function herbBlocked(herb: HerbConfig) {
   const map = MAPS.find(({ id }) => id === herb.mapId)
-  return store.onlineActionBusy || !!store.journeyMap || !map || !store.canTravelTo(map)
+  return batchBusy.value || store.onlineActionBusy || !!store.journeyMap || !map || !store.canTravelTo(map)
     || (herb.mapId === store.player.currentMapId && store.player.qiExp < FORAGE_QI_COST)
 }
 </script>
@@ -72,8 +130,20 @@ function herbBlocked(herb: HerbConfig) {
       </WorkbenchDialog>
     </div>
     <div class="workbench-toolbar">
-      <button v-if="currentMapHerbs.length" class="btn btn-sm" :disabled="herbBlocked(currentMapHerbs[0])" @click="store.forageHerbs()">采药 · {{ FORAGE_QI_COST }} 真气</button>
-      <button class="btn btn-sm" :disabled="store.onlineActionBusy || store.furnaceResidue < 5" @click="store.exchangeFurnaceResidue()">药渣萃精 ({{ store.furnaceResidue }}/5)</button>
+      <template v-if="currentMapHerbs.length">
+        <button class="btn btn-sm" :disabled="herbBlocked(currentMapHerbs[0])" @click="store.forageHerbs()">采药 · {{ FORAGE_QI_COST }} 真气</button>
+        <button v-if="maxForageCount >= 2" type="button" class="btn btn-sm" :disabled="herbBlocked(currentMapHerbs[0])" @click="runBatchForage(Math.min(5, maxForageCount))">
+          采药 ×{{ Math.min(5, maxForageCount) }}
+        </button>
+        <button v-if="maxForageCount >= 10" type="button" class="btn btn-sm" :disabled="herbBlocked(currentMapHerbs[0])" @click="runBatchForage(10)">
+          采药 ×10
+        </button>
+      </template>
+      <span v-if="batchKind === 'forage'" class="flex items-center gap-1.5 text-xs text-gold tabular-nums" role="status">
+        采药中 {{ batchDone }}/{{ batchTotal }}
+        <button type="button" class="btn btn-sm" @click="batchCancelled = true">停止</button>
+      </span>
+      <button class="btn btn-sm" :disabled="batchBusy || store.onlineActionBusy || store.furnaceResidue < 5" @click="store.exchangeFurnaceResidue()">药渣萃精 ({{ store.furnaceResidue }}/5)</button>
       <WorkbenchDialog title="百草药篓全览" label="百草药篓全览" wide>
         <div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
           <div
@@ -234,14 +304,30 @@ function herbBlocked(herb: HerbConfig) {
         </div>
       </div>
       <footer class="workbench-actions">
-        <button
-          class="btn btn-gold btn-block py-2.5 text-base font-bold shadow-lg"
-          :disabled="store.onlineActionBusy || !canCraftRecipe(selectedRecipe)"
-          @click="store.refinePill(selectedRecipe.id)"
-        >
-          起炉炼丹 · 耗 {{ selectedRecipe.costQi.toLocaleString() }} 真气
-        </button>
-        <p v-if="!canCraftRecipe(selectedRecipe)" class="mt-1 text-center text-xs text-cinnabar">
+        <span v-if="batchKind === 'craft'" class="mr-auto flex items-center gap-2 text-xs text-gold tabular-nums" role="status">
+          炼丹中 {{ batchDone }} / {{ batchTotal }}
+          <button type="button" class="btn btn-sm" @click="batchCancelled = true">停止</button>
+        </span>
+        <div class="flex w-full flex-wrap items-center gap-2">
+          <button
+            class="btn btn-gold flex-1 py-2.5 text-base font-bold shadow-lg"
+            :disabled="batchBusy || store.onlineActionBusy || !canCraftRecipe(selectedRecipe)"
+            @click="store.refinePill(selectedRecipe.id)"
+          >
+            起炉炼丹 · 耗 {{ selectedRecipe.costQi.toLocaleString() }} 真气
+          </button>
+          <button
+            v-if="maxCraftable(selectedRecipe) >= 2" type="button" class="btn btn-gold py-2.5"
+            :disabled="batchBusy || store.onlineActionBusy"
+            @click="runBatchCraft(selectedRecipe.id, Math.min(5, maxCraftable(selectedRecipe)))"
+          >连炼 ×{{ Math.min(5, maxCraftable(selectedRecipe)) }}</button>
+          <button
+            v-if="maxCraftable(selectedRecipe) > 5" type="button" class="btn btn-seal py-2.5"
+            :disabled="batchBusy || store.onlineActionBusy"
+            @click="runBatchCraft(selectedRecipe.id, maxCraftable(selectedRecipe))"
+          >连炼 ×{{ maxCraftable(selectedRecipe) }}</button>
+        </div>
+        <p v-if="!canCraftRecipe(selectedRecipe)" class="mt-1 w-full text-center text-xs text-cinnabar">
           {{ store.martialStats.intStat < selectedRecipe.minInsight ? `悟性需达 ${selectedRecipe.minInsight} 点方可控炉` : '药材、真气或纹银不足，无法起炉' }}
         </p>
       </footer>
