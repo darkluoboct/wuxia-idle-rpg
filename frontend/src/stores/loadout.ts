@@ -10,6 +10,7 @@ import {
 import { EQUIP_SLOT_META, formatSkillPower } from '@/config/uiMeta'
 import { formatBattleStatBonuses } from '../../../shared/combatMeta.ts'
 import { forgeEquipment, forgeMaterialLabel } from '../../../shared/equipmentForge.ts'
+import { spendSkillFragments } from '../../../shared/sectExchange.ts'
 import { equippedGearSkill, patrolEncounterRate, trialAffixLabel } from '../../../shared/trialStages.ts'
 import { MAX_SKILL_MASTERY, getSkillMasteryCap, skillFragmentDiscount, skillUpgradeCost } from '../../../shared/skillMastery.ts'
 import { usePlayerStore } from './playerStore'
@@ -98,7 +99,7 @@ export function useLoadout({ actions, revision, trial, cultivation }: {
         settleMockIdle(Date.now())
       }
       player.value.qiExp -= cost
-      if (count) player.value.skillFragments![skillId] -= count
+      if (count) spendSkillFragments(player.value, skillId, count)
       learnedSkills.value[skillId] = lv + 1
       player.value.stats.str += 1
       showToast(`《${sk.name}》升到第 ${lv + 1} 重${count ? `，用去 ${count} 张残页` : ''}，臂力 +1。`, 'gold')

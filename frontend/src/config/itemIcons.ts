@@ -169,6 +169,8 @@ const fallbackIcons: Record<string, string> = {
   sect_yideng_cibei_wrist: 'quanzhen_beidou_wrist',
   sect_yideng_cibei_acc: 'quanzhen_beidou_acc',
   sect_yideng_cibei_head: 'quanzhen_beidou_head',
+  juxian_juejiao_jiu: 'xiaoao_qupu',
+  qiaofeng_qinlong_pu: 'wumu_yishu',
 }
 
 export function itemIcon(id: string) {

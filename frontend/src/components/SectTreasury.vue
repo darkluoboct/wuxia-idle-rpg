@@ -80,6 +80,7 @@ const iconOf = ({ grant }: SectGood) => grant.kind === 'FORGE' ? 'forge-iron' : 
               <div class="min-w-0 space-y-0.5">
                 <p class="flex flex-wrap items-baseline gap-x-2 text-sm">
                   <b class="tier-text" :class="TIER_META[good.tier].cls">{{ good.name }}</b>
+                  <span v-if="good.grant.kind === 'FRAGMENT'" class="chip">绑定 · 不可摆摊</span>
                   <span class="text-xs text-ink3">本周余 {{ Math.max(0, left) }}/{{ good.weeklyLimit }}</span>
                   <span v-if="store.player.sectRank < good.minRank" class="text-xs text-cinnabar">第 {{ good.minRank }} 阶可兑</span>
                 </p>

@@ -110,6 +110,10 @@ export interface PlayerDTO {
   equipmentAffixes?: Record<string, number>
   equipmentForge?: EquipmentForge
   skillFragments?: Record<string, number>
+  /** 师门宝库等途径换得的绑定残页（不高于 skillFragments 同键数量，不可上架鬼市摊位） */
+  boundSkillFragments?: Record<string, number>
+  /** 溢出伙伴信物折换的神品武学自选残页券 */
+  redFragmentVouchers?: number
   qusanCacheDay?: number
   huashanRespectDay?: number
   chapterOneChampion?: true
@@ -1064,7 +1068,7 @@ export type XiangyangResult =
 export interface GachaDrawDTO {
   pullNo: number // 账号累计第几抽
   tier: 'red' | 'orange' | 'purple' | 'blue'
-  kind: 'COMPANION' | 'SKILL' | 'ITEM' | 'TOKEN' | 'PILL' | 'SILVER' | 'QI'
+  kind: 'COMPANION' | 'SKILL' | 'ITEM' | 'TOKEN' | 'PILL' | 'SILVER' | 'QI' | 'FORGE'
   refId?: string
   qty?: number
   grade?: '下' | '中' | '上' // 橙品伙伴资质
@@ -1076,6 +1080,18 @@ export interface GachaDrawDTO {
 export interface GachaResult {
   cost: number
   draws: GachaDrawDTO[]
+}
+
+export interface TokenExchangeResult {
+  tokensSpent: number
+  vouchersGained: number
+  companions: string[]
+}
+
+export interface RedFragmentRedeemResult {
+  skillId: string
+  count: number
+  vouchersLeft: number
 }
 
 export interface AwakenResult {

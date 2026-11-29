@@ -1,5 +1,5 @@
 import type { PlayerDTO, TierColor } from './protocol.ts'
-import { HERBS, SKILLS, type HerbConfig } from './gameData.ts'
+import { HERBS, isCanonicalSkillId, SKILLS, type HerbConfig } from './gameData.ts'
 import { jiaziName } from './ghostAuction.ts'
 import { innVisitDay } from './player.ts'
 
@@ -43,7 +43,7 @@ export function stallGoods(kind: unknown, id: unknown): StallGoods | undefined {
   let found: Pick<StallGoods, 'name' | 'tier' | 'refPrice'> | undefined
   if (kind === 'HERB' && Object.hasOwn(HERBS, id)) {
     found = { name: HERBS[id].name, tier: HERBS[id].tier, refPrice: HERB_PRICE[HERBS[id].rarity] }
-  } else if (kind === 'FRAGMENT' && Object.hasOwn(SKILLS, id)) {
+  } else if (kind === 'FRAGMENT' && isCanonicalSkillId(id)) {
     found = { name: `《${SKILLS[id].name}》残页`, tier: SKILLS[id].tier, refPrice: FRAGMENT_PRICE[SKILLS[id].tier] }
   }
   return found && {
@@ -52,19 +52,33 @@ export function stallGoods(kind: unknown, id: unknown): StallGoods | undefined {
   }
 }
 
-/** 背包里能交易的两类东西：联机在存档里，本地试玩的草药另有一处 */
+/** 背包里能交易的两类东西：联机在存档里，本地试玩的草药另有一处；boundFragments 为师门绑定残页，不可摆摊 */
 export interface StallInventory {
   herbs: Record<string, number>
   fragments: Record<string, number>
+  boundFragments?: Record<string, number>
 }
 
-export function stallInventory(player: Pick<PlayerDTO, 'alchemy' | 'skillFragments'>): StallInventory {
-  return { herbs: (player.alchemy ??= { herbs: {}, pity: {}, residue: 0 }).herbs, fragments: player.skillFragments ??= {} }
+export function tradableFragmentStock(
+  fragments: Readonly<Record<string, number>> | undefined,
+  boundFragments: Readonly<Record<string, number>> | undefined,
+  id: string,
+) {
+  return Math.max(0, (fragments?.[id] ?? 0) - Math.max(0, boundFragments?.[id] ?? 0))
+}
+
+export function stallInventory(player: Pick<PlayerDTO, 'alchemy' | 'skillFragments' | 'boundSkillFragments'>): StallInventory {
+  return {
+    herbs: (player.alchemy ??= { herbs: {}, pity: {}, residue: 0 }).herbs,
+    fragments: player.skillFragments ??= {},
+    boundFragments: player.boundSkillFragments,
+  }
 }
 
 const shelf = (inventory: StallInventory, kind: StallGoodsKind) => kind === 'HERB' ? inventory.herbs : inventory.fragments
 
 export function stallStock(inventory: StallInventory, kind: StallGoodsKind, id: string) {
+  if (kind === 'FRAGMENT') return tradableFragmentStock(inventory.fragments, inventory.boundFragments, id)
   return shelf(inventory, kind)[id] ?? 0
 }
 
@@ -99,7 +113,12 @@ export function checkStallOffer(seller: { level: number; silver: number; openCou
   if (seller.level < STALL.minLevel) return { error: `等级达到 ${STALL.minLevel} 级才能在鬼市摆摊` }
   if (seller.openCount >= STALL.maxOpen) return { error: `最多同时摆 ${STALL.maxOpen} 个摊位` }
   if (typeof qty !== 'number' || !Number.isInteger(qty) || qty < 1 || qty > STALL.maxQty) return { error: `每摊数量须在 1~${STALL.maxQty} 之间` }
-  if (stallStock(seller.inventory, goods.kind, goods.id) < qty) return { error: `${goods.name}不够 ${qty} 份` }
+  if (stallStock(seller.inventory, goods.kind, goods.id) < qty) {
+    if (goods.kind === 'FRAGMENT' && (seller.inventory.fragments[goods.id] ?? 0) >= qty) {
+      return { error: `${goods.name}含师门绑定残页，可上架余量不足 ${qty} 份` }
+    }
+    return { error: `${goods.name}不够 ${qty} 份` }
+  }
   if (typeof unitPrice !== 'number' || !Number.isInteger(unitPrice) || unitPrice < goods.minPrice || unitPrice > goods.maxPrice) {
     return { error: `${goods.name}的单价须在 ${goods.minPrice}~${goods.maxPrice} 两之间` }
   }

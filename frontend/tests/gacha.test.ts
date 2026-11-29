@@ -1,6 +1,22 @@
 import { describe, expect, it, vi } from 'vitest'
-import { GACHA_BASE_RATES, GACHA_HARD_PITY, gachaEffectiveRedRate, REUNION_AFTER, rollGacha } from '@/config/gachaData'
-import { applyGachaDraw, GACHA_DUP_SKILL_FRAGMENTS, GACHA_DUP_SILVER } from '../../shared/gacha.ts'
+import {
+  AWAKENABLE_IDS,
+  GACHA_BASE_RATES,
+  GACHA_HARD_PITY,
+  GACHA_POOL,
+  gachaEffectiveRedRate,
+  REUNION_AFTER,
+  rollGacha,
+} from '@/config/gachaData'
+import {
+  applyGachaDraw,
+  exchangeOverflowTokens,
+  GACHA_DUP_SKILL_FRAGMENTS,
+  GACHA_DUP_SILVER,
+  MAX_COMPANION_AFFINITY,
+  pullGacha,
+  redeemRedFragmentVoucher,
+} from '../../shared/gacha.ts'
 import { getSkillMasteryCap, MAX_SKILL_MASTERY } from '../../shared/skillMastery.ts'
 import { newStore } from './helpers'
 
@@ -65,7 +81,7 @@ describe('客栈结缘：结算', () => {
     expect(s.gachaReveal).toBeNull()
   })
 
-  it('神品抽到未拥有的洪七公 → 觉醒形态入队；再抽到 → 信物 ×40', () => {
+  it('神品抽到未拥有的洪七公 → 觉醒形态入队；再抽到 → 满觉醒溢出折换神品自选残页 ×8', () => {
     const s = newStore('NEW')
     vi.spyOn(Math, 'random').mockReturnValue(0) // 必落神品档首条：洪七公
     s.pullGacha(1)
@@ -77,8 +93,75 @@ describe('客栈结缘：结算', () => {
     expect(s.companionOf('hongqigong')?.tier).toBe('red')
     s.closeGachaReveal()
     s.pullGacha(1)
-    expect(hq.tokens).toBe(40)
+    expect(hq.tokens).toBe(0)
+    expect(s.player.redFragmentVouchers).toBe(8)
     expect(s.gachaReveal?.results[0].isNew).toBe(false)
+    expect(s.gachaReveal?.results[0].detail).toContain('神品自选残页 ×8')
+  })
+
+  it('蓝档不再直出真气，改发百炼玄铁与淬火石', () => {
+    for (const entries of Object.values(GACHA_POOL)) {
+      expect(entries.some((entry) => (entry as { kind: string }).kind === 'QI')).toBe(false)
+    }
+    expect(GACHA_POOL.blue.some((entry) => entry.kind === 'FORGE' && entry.qty === 2)).toBe(true)
+    const s = newStore('NEW')
+    const qiBefore = s.player.qiExp
+    const changes = { companions: new Set<string>(), skills: new Set<string>(), newSkills: [] as string[], newItems: [] as string[] }
+    const draw = applyGachaDraw({
+      player: s.player, companionAffinity: s.companionAffinity, learnedSkills: s.learnedSkills,
+      ownedItemIds: s.ownedItemIds, affinityCap: 300,
+    }, { pullNo: 1, tier: 'blue', kind: 'FORGE', qty: 2 }, changes)
+    expect(s.player.qiExp).toBe(qiBefore)
+    expect(s.player.equipmentForge).toMatchObject({ iron: 2, stones: 2 })
+    expect(draw.detail).toContain('百炼玄铁 ×2')
+  })
+
+  it('无觉醒满好感伙伴重复、TOKEN_RANDOM 溢出及囤积溢出信物均可折换神品自选残页并定向兑换', () => {
+    const s = newStore('NEW')
+    s.player.goldIngot = 500
+    // 无觉醒红品伙伴满好感后重复抽到 → 直接折换神品自选残页
+    s.companionAffinity.yideng = { affinity: MAX_COMPANION_AFFINITY, recruited: true, taught: true, met: true, form: 'base', grade: null, tokens: 12 }
+    const changes = () => ({ companions: new Set<string>(), skills: new Set<string>(), newSkills: [] as string[], newItems: [] as string[] })
+    const target = {
+      player: s.player, companionAffinity: s.companionAffinity, learnedSkills: s.learnedSkills,
+      ownedItemIds: s.ownedItemIds, affinityCap: MAX_COMPANION_AFFINITY,
+    }
+    applyGachaDraw(target, { pullNo: 1, tier: 'red', kind: 'COMPANION', refId: 'yideng' }, changes())
+    expect(s.player.redFragmentVouchers).toBe(8)
+    expect(s.companionAffinity.yideng.tokens).toBe(12)
+
+    // 手动折换已有囤积的溢出信物（12 枚 → ceil(12/5) = 3 张）
+    const exchanged = exchangeOverflowTokens(s.player, s.companionAffinity)
+    expect(exchanged).toEqual({ tokensSpent: 12, vouchersGained: 3, companions: ['yideng'] })
+    expect(s.companionAffinity.yideng.tokens).toBe(0)
+    expect(s.player.redFragmentVouchers).toBe(11)
+
+    // 全体可觉醒伙伴均已觉醒时，TOKEN_RANDOM 溢出自动折换神品自选残页
+    for (const id of AWAKENABLE_IDS) {
+      s.companionAffinity[id] = { affinity: 1000, recruited: true, taught: true, met: true, form: 'awakened', grade: '上', tokens: 0 }
+    }
+    const tokenDraw = applyGachaDraw(target, { pullNo: 2, tier: 'purple', kind: 'TOKEN', refId: AWAKENABLE_IDS[0], qty: 3 }, changes())
+    expect(tokenDraw.detail).toContain('信物溢出')
+    expect(s.player.redFragmentVouchers).toBe(12)
+    expect(s.companionAffinity[AWAKENABLE_IDS[0]].tokens).toBe(0)
+
+    // 定向兑换红品武学残页（拒绝非红品）
+    expect(redeemRedFragmentVoucher(s.player, 'luoying_zhang', 1)).toHaveProperty('error')
+    expect(redeemRedFragmentVoucher(s.player, 'xianglong_18', 5)).toEqual({ skillId: 'xianglong_18', count: 5, vouchersLeft: 7 })
+    expect(s.player.skillFragments?.xianglong_18).toBe(5)
+    expect(s.player.redFragmentVouchers).toBe(7)
+
+    // pullGacha 在存在未觉醒伙伴时，TOKEN_RANDOM 优先抽未觉醒伙伴
+    s.companionAffinity.guojing.form = 'base'
+    // 紫档总权重 100，TOKEN_RANDOM 排在最后（权重 18，区间 [82, 100)）；掷点：tier 0.2 -> purple，entry 0.99 -> TOKEN_RANDOM，idx 0 -> guojing
+    const seq = [0.2, 0.99, 0]
+    let i = 0
+    const res = pullGacha(target, 1, () => seq[i++] ?? 0)
+    expect('error' in res).toBe(false)
+    if (!('error' in res)) {
+      expect(res.draws[0]).toMatchObject({ kind: 'TOKEN', refId: 'guojing', qty: 3 })
+      expect(s.companionAffinity.guojing.tokens).toBe(3)
+    }
   })
 
   it('绝品抽到丘处机 → 入队且资质为「上」（×1.12）', () => {

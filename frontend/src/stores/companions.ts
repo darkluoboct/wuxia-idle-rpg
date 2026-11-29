@@ -8,9 +8,12 @@ import { innVisitDay } from '../../../shared/player.ts'
 import { gainReunionClues, reunionCluesToday, reunionEncounter, reunionWaitTime } from '../../../shared/reunion.ts'
 import {
   awakenCompanion as awakenState,
+  exchangeOverflowTokens as exchangeOverflowTokensState,
   GACHA_SINGLE_COST,
   GACHA_TEN_COST,
+  overflowCompanionTokens,
   pullGacha as drawGacha,
+  redeemRedFragmentVoucher,
   REUNION_AFTER,
   REUNION_TICKET_COST,
 } from '@/config/gachaData'
@@ -181,6 +184,8 @@ export function useCompanions({ actions, battle }: {
         return { ...base, name: '九花玉露丸', glyph: '丹' }
       case 'SILVER':
         return { ...base, name: '纹银', glyph: '银' }
+      case 'FORGE':
+        return { ...base, name: '百炼锻材', glyph: '铁' }
       case 'QI':
         return { ...base, name: '真气', glyph: '气' }
     }
@@ -233,6 +238,48 @@ export function useCompanions({ actions, battle }: {
 
   function closeGachaReveal() {
     gachaReveal.value = null
+  }
+
+  /** 已满觉醒 / 无觉醒满好感伙伴的溢出信物清单 */
+  const overflowTokenList = computed(() => overflowCompanionTokens(companionAffinity.value))
+  const overflowTokenVouchers = computed(() => overflowTokenList.value.reduce((sum, entry) => sum + entry.vouchers, 0))
+  const redFragmentVouchers = computed(() => player.value.redFragmentVouchers ?? 0)
+
+  function exchangeOverflowTokens(companionId?: string) {
+    return actions.run('exchangeTokens', companionId ? { companionId } : undefined, ({ tokensSpent, vouchersGained }) => {
+      appendLog('JIANGHU', [
+        { type: 'tag', text: '信物折换', tone: 'gold' },
+        { type: 'text', text: ` 将 ${tokensSpent} 枚溢出伙伴信物折换为「神品武学自选残页」×${vouchersGained}。` },
+      ])
+      showToast(`折换成功：神品武学自选残页 +${vouchersGained}`, 'gold')
+    }, () => {
+      const result = exchangeOverflowTokensState(player.value, companionAffinity.value, companionId)
+      if ('error' in result) {
+        showToast(result.error, 'info')
+        return
+      }
+      return result
+    })
+  }
+
+  function redeemRedFragment(skillId: string, count = 1) {
+    return actions.run('redeemRedFragment', { skillId, count }, ({ skillId: id, count: qty }) => {
+      const sk = SKILLS[id]
+      appendLog('JIANGHU', [
+        { type: 'tag', text: '神品残页', tone: 'gold' },
+        { type: 'text', text: ' 兑换得 ' },
+        ...(sk ? [{ type: 'skill' as const, id: sk.id, name: `《${sk.name}》`, tier: sk.tier }] : []),
+        { type: 'text', text: ` 残页 ×${qty}。` },
+      ])
+      showToast(`已兑换《${sk?.name ?? id}》残页 ×${qty}`, 'gold')
+    }, () => {
+      const result = redeemRedFragmentVoucher(player.value, skillId, count)
+      if ('error' in result) {
+        showToast(result.error, 'danger')
+        return
+      }
+      return result
+    })
   }
 
   /** 已错过、可用重逢令补救的剧情送伙伴 */
@@ -538,6 +585,11 @@ export function useCompanions({ actions, battle }: {
     cookDish,
     pullGacha,
     closeGachaReveal,
+    overflowTokenList,
+    overflowTokenVouchers,
+    redFragmentVouchers,
+    exchangeOverflowTokens,
+    redeemRedFragment,
     reunionCandidates,
     redeemReunionTicket,
     giftCompanionInInn,

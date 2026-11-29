@@ -14,6 +14,8 @@ import {
   meetsItemStatRequirement,
   ITEMS,
   MAPS,
+  migratePlayerSkills,
+  normalizeSkillId,
   REALMS,
   SECTS,
   SKILLS,
@@ -212,7 +214,8 @@ export const usePlayerStore = defineStore('wuxiaPlayer', () => {
   const isWandererMasteryActive = computed(() => hasWandererMastery(player.value, equippedMartialSkills(currentLoadout.value)))
 
   // ==================== 武学 / 装备入手（新游戏下空槽自动装配，免去新手手动穿戴） ====================
-  function learnSkill(id: string) {
+  function learnSkill(rawId: string) {
+    const id = normalizeSkillId(rawId)
     const sk = SKILLS[id]
     if (!sk) return
     learnedSkills.value[id] = Math.max(1, learnedSkills.value[id] ?? 0)
@@ -249,6 +252,7 @@ export const usePlayerStore = defineStore('wuxiaPlayer', () => {
   const mapEnvironment = (mapId: string) => battleEnvironmentAt(mapId, new Date(worldTime.value))
 
   function applySnapshot(snapshot: PlayerSnapshot) {
+    migratePlayerSkills({ player: snapshot.player, learnedSkills: snapshot.learnedSkills, loadouts: snapshot.loadouts })
     player.value = snapshot.player
     claimedNodeIds.value = snapshot.rewardedChapters ?? []
     storyFlags.value = storyProgressFlags(claimedNodeIds.value, snapshot.player.storyFlags)

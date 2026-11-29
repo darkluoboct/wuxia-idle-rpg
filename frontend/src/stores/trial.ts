@@ -1,6 +1,6 @@
 import { computed } from 'vue'
 import type { BattleReportDTO, EquipSlotType, IdleGain, TrialPatrolStatusDTO, TrialDropDTO } from '@/network/protocol'
-import { SKILLS, trialRewardItems } from '@/config/gameData'
+import { migrateSkillRecord, normalizeSkillId, SKILLS, trialRewardItems } from '@/config/gameData'
 import { trialDropLabel } from '@/config/uiMeta'
 import { IS_MOCK_MODE } from '@/network/apiClient'
 import { battleEnvironmentAt, companionItemId, EQUIP_SLOT_META, PERSONAL_EQUIP_SLOTS } from '../../../shared/combatMeta.ts'
@@ -168,7 +168,9 @@ export function useTrial({ actions, cultivation, battle }: {
     return actions.run('openCache', undefined, announce, () => {
       const result = searchQusanCache(player.value, currentLoadout.value, Date.now())
       if ('error' in result) return showToast(result.error)
-      return result
+      migrateSkillRecord(player.value.skillFragments, 'sum')
+      const skillId = normalizeSkillId(result.skillId)
+      return { skillId, count: player.value.skillFragments?.[skillId] ?? result.count }
     })
   }
 

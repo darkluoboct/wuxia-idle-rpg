@@ -183,6 +183,7 @@ describe('师门宝库', () => {
     const bought = buySectGood(player, stock, { tiezhang_gong: 1 }, fragmentGoodId('tiezhang_gong'), 5, NOW)
     expect(bought).toMatchObject({ count: 5 })
     expect(stock.fragments.tiezhang_gong).toBe(5)
+    expect(player.boundSkillFragments?.tiezhang_gong).toBe(5)
   })
 })
 
