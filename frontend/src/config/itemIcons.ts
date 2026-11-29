@@ -1,7 +1,7 @@
 import gearAtlas from '@/assets/gear-atlas.webp'
 import { ITEMS } from './gameData'
 
-const sheetUrls = import.meta.glob<string>('../assets/item-icons/*.webp', { eager: true, import: 'default', query: '?url' })
+const sheetUrls = import.meta.glob<string>('../assets/_optimized/item-icons/*.webp', { eager: true, import: 'default', query: '?url' })
 const illustrations = import.meta.glob<string>('../assets/_optimized/item-illustrations/*.webp', { eager: true, import: 'default', query: '?url' })
 const thumbnails = import.meta.glob<string>('../assets/_optimized/item-thumbs/*.webp', { eager: true, import: 'default', query: '?url' })
 
@@ -137,7 +137,7 @@ const sheets: Record<string, readonly (string | null)[]> = {
 
 const icons = new Map<string, { backgroundImage: string; backgroundPosition: string }>()
 for (const [sheet, cells] of Object.entries(sheets)) {
-  const url = sheet === 'gear-atlas' ? gearAtlas : sheetUrls[`../assets/item-icons/${sheet}.webp`]
+  const url = sheet === 'gear-atlas' ? gearAtlas : sheetUrls[`../assets/_optimized/item-icons/${sheet}.webp`]
   if (!url) continue
   cells.forEach((id, index) => {
     if (!id) return
