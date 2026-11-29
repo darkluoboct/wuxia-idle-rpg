@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { COOP_RAIDS, ITEMS, LEGACY_SKILL_ID_MAP, migratePlayerSkills, SECTS, SKILLS, STORY_CHAPTERS } from '@/config/gameData'
 import { GACHA_POOL } from '@/config/gachaData'
 import { readSave, SAVE_VERSION } from '@/stores/persistence'
-import { simulateServerBattle } from '../../shared/battle.ts'
+import { computeDerivedStats, simulateServerBattle } from '../../shared/battle.ts'
 import { equippedGearSkill, rollTrialDrop, TRIAL_STAGES, TRIAL_VARIANTS, trialStageOf } from '../../shared/trialStages.ts'
 import { newStore } from './helpers'
 
@@ -63,6 +63,49 @@ describe('阶段二 · 后期刷装追求：章末首领特技变体与聚贤庄
       surviveRounds: 2, rng: () => 0.5,
     })
     expect(crownReport.events.some((e) => e.effectSourceId === 'niluan_jiuyin_head_tongtian' && (e.shieldDelta ?? 0) > 0)).toBe(true)
+
+    // 逆乱九阴武器变体（倒转）：先挨非致死重击损血，次击致死时在装备槽真实触发 LETHAL_COUNTER 决死反扑吸血，且受击触发 HIT_RAGE
+    const bareLoadout = {
+      ...s.currentLoadout,
+      weaponId: 'niluan_jiuyin_weapon_kuangsheng',
+      headId: null, armorId: null, wristId: null, beltId: null, bootsId: null, accId: null, relicId: null,
+      leftCompanionId: null, rightCompanionId: null, gearSkillId: null,
+    }
+    const bareStats = computeDerivedStats(s.player, bareLoadout, s.learnedSkills)
+    const lethalReport = simulateServerBattle({
+      sceneTitle: '倒转决死一击验证', mode: 'SOLO_STORY',
+      player: s.player, loadout: bareLoadout, learnedSkills: s.learnedSkills,
+      enemyMain: { name: '绝境猛敌', title: '强敌', portrait: 'monk', hp: 500_000, atk: Math.round(bareStats.maxHp * 1.05), mp: 1000, stance: 'TAICHI' },
+      surviveRounds: 8, rng: () => 0.99,
+    })
+    expect(lethalReport.events.some((e) =>
+      e.effectSourceId === 'niluan_jiuyin_weapon_kuangsheng'
+      && e.segments.some((seg) => 'text' in seg && seg.text.includes('决死一击')),
+    )).toBe(true)
+    expect(lethalReport.events.some((e) =>
+      e.effectSourceId === 'niluan_jiuyin_weapon_kuangsheng' && (e.hpDelta ?? 0) > 0,
+    )).toBe(true)
+    expect(lethalReport.events.some((e) =>
+      e.segments.some((seg) => 'text' in seg && seg.text.includes('倒转') && seg.text.includes('受击怒气')),
+    )).toBe(true)
+
+    // 碧海潮生武器变体（潮音）：暴击时同步扣除目标怒气并回复自身怒气
+    const chaoyinReport = simulateServerBattle({
+      sceneTitle: '潮音暴击抽怒验证', mode: 'SOLO_STORY',
+      player: s.player, loadout: { ...s.currentLoadout, weaponId: 'bihai_chaosheng_weapon_chaoyin', leftCompanionId: null, rightCompanionId: null, gearSkillId: null },
+      learnedSkills: s.learnedSkills,
+      enemyMain: {
+        name: '蓄怒首领', title: '强敌', portrait: 'monk', hp: 500_000, atk: 100, mp: 2000, stance: 'TAICHI',
+        combat: { rageSkillId: 'yiyang_zhi' },
+      },
+      surviveRounds: 4, rng: () => 0.01,
+    })
+    expect(chaoyinReport.events.some((e) =>
+      e.effectSourceId === 'bihai_chaosheng_weapon_chaoyin' && e.rageTargetSlot === 'ENEMY_MAIN' && (e.rageDelta ?? 0) < 0,
+    )).toBe(true)
+    expect(chaoyinReport.events.some((e) =>
+      e.effectSourceId === 'bihai_chaosheng_weapon_chaoyin' && e.targetSlot === 'ALLY_MAIN' && (e.rageDelta ?? 0) > 0,
+    )).toBe(true)
   })
 
   it('聚贤庄三人副本补齐 2 件专属秘宝并可进入全队秘宝槽', () => {

@@ -1358,12 +1358,12 @@ export const TRIAL_VARIANTS: readonly ItemConfig[] = [
     battleEffects: [...(changbaiHead.battleEffects ?? []), { kind: 'ROUND_CLEANSE' }, { kind: 'HEAL', trigger: 'ROUND_END', target: 'SELF', unit: 'MAX_HP_PERCENT', amount: 4 }],
     signatureEffect: [changbaiHead.signatureEffect, '每回合开始驱散自身 1 个异常，回合末回复自身 4% 最大气血（可吃长白两件套自愈加成）。'].filter(Boolean).join('。'),
   },
-  // 第 21 关 · 东邪黄药师（暴击回怒绝技循环 + 偶数回合全队清毒续航）
+  // 第 21 关 · 东邪黄药师（暴击抽怒回怒循环 + 偶数回合全队清毒续航）
   {
     ...bihaiWeapon, id: 'bihai_chaosheng_weapon_chaoyin', baseItemId: bihaiWeapon.id, name: `${bihaiWeapon.name} · 潮音`,
     gearSkill: { name: '碧海双音破', rageCost: 65, damagePercent: 95 },
     battleEffects: [...(bihaiWeapon.battleEffects ?? []), { kind: 'CRIT_RAGE', amount: 15 }],
-    signatureEffect: [bihaiWeapon.signatureEffect, '暴击时额外回复 15 点怒气，加速绝技周转。特技「碧海双音破」耗 65 怒气连击两次，每击按外功威力 95% 结算。'].filter(Boolean).join('。'),
+    signatureEffect: [bihaiWeapon.signatureEffect, '暴击时扣除目标 15 点怒气并使自身额外回复 15 点怒气，压制敌方绝技并加速己方周转。特技「碧海双音破」耗 65 怒气连击两次，每击按外功威力 95% 结算。'].filter(Boolean).join('。'),
   },
   {
     ...bihaiAcc, id: 'bihai_chaosheng_acc_jiuhua', baseItemId: bihaiAcc.id, name: `${bihaiAcc.name} · 回春`,
@@ -1390,14 +1390,14 @@ export const TRIAL_VARIANTS: readonly ItemConfig[] = [
       ...(tiezhangAcc.battleEffects ?? []),
       { kind: 'CRIT_ACTION', advancePercent: 25, followUpChance: 35, moveName: '踏浪追掌', powerRatio: 1.1 },
     ],
-    signatureEffect: [tiezhangAcc.signatureEffect, '暴击时有 35% 概率顺势追加 110% 威力的「踏浪追掌」并抢占 25% 行动节奏，加快铁掌叠破防。'].filter(Boolean).join('。'),
+    signatureEffect: [tiezhangAcc.signatureEffect, '暴击时推进自身行动条 25%，且有 35% 概率顺势追加 110% 威力的「踏浪追掌」，加快铁掌叠破防。'].filter(Boolean).join('。'),
   },
-  // 第 30 关 · 疯魔逆九阴欧阳锋（封穴照开绝技狂战循环 + 开场护盾抗控解围）
+  // 第 30 关 · 疯魔逆九阴欧阳锋（决死反扑狂战循环 + 开场护盾抗控解围）
   {
     ...niluanWeapon, id: 'niluan_jiuyin_weapon_kuangsheng', baseItemId: niluanWeapon.id, name: `${niluanWeapon.name} · 倒转`,
     gearSkill: { name: '逆脉断穹斩', rageCost: 70, damagePercent: 110 },
-    battleEffects: [...(niluanWeapon.battleEffects ?? []), { kind: 'POINT_CAST_IMMUNITY' }, { kind: 'HIT_RAGE', amount: 12 }],
-    signatureEffect: [niluanWeapon.signatureEffect, '怒气与内力充足时，被封穴或点穴眩晕仍可强行释放绝技，且每次受击额外积攒 12 点怒气。特技「逆脉断穹斩」耗 70 怒气连斩两次，每击按外功威力 110% 结算。'].filter(Boolean).join('。'),
+    battleEffects: [...(niluanWeapon.battleEffects ?? []), { kind: 'LETHAL_COUNTER' }, { kind: 'HIT_RAGE', amount: 12 }],
+    signatureEffect: [niluanWeapon.signatureEffect, '每战一次，保命效果耗尽后遭遇致死伤害时先释放必暴且 100% 吸血的绝技再承受本次伤害，且每次受击额外积攒 12 点怒气。特技「逆脉断穹斩」耗 70 怒气连斩两次，每击按外功威力 110% 结算。'].filter(Boolean).join('。'),
   },
   {
     ...niluanHead, id: 'niluan_jiuyin_head_tongtian', baseItemId: niluanHead.id, name: `${niluanHead.name} · 极境`,
