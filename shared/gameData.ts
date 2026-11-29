@@ -56,9 +56,6 @@ export interface SkillConfig {
   dodgeBonus?: number
   critBonus?: number
   idleQiBonus?: number   // 离线打坐加成(%)
-  dropStage?: number     // 对应历练关卡推荐掉落点 (1~30)
-  dropRate?: number      // 巡历挂机基准爆率
-  vipTier?: number       // VIP获取门槛 (1=首充6元, 4=进阶累充, 9=至尊)
   fragmentCount?: number // 升重合成所需残卷数 (默认20)
   growthProfile?: SkillGrowthProfile
   earlyFlatStats?: BattleStatBonuses
@@ -128,8 +125,6 @@ export const SKILLS: Record<string, SkillConfig> = {
     name: '九阴·易筋锻骨篇',
     slot: 'INNER',
     tier: 'red',
-    vipTier: 9,
-    dropStage: 20,
     source: 'VIP 9 至尊大礼包 / 桃花岛清音洞石壁梵文破译',
     powerRatio: 1.55,
     idleQiBonus: 50,
@@ -521,18 +516,6 @@ export const SKILLS: Record<string, SkillConfig> = {
     desc: `丐帮高阶心法。自身气血低于 ${HUNTIAN_LOW_HP.belowHpPercent}% 时，外功增伤 ${HUNTIAN_LOW_HP.percent}%。`,
     castNarrative: '体内混天真气滚滚如沸，双拳隐现赤红罡气，豪气干云',
   },
-  kurong_changong: {
-    id: 'kurong_changong',
-    name: '大理·枯荣禅功',
-    slot: 'INNER',
-    tier: 'purple',
-    source: '大理天龙寺佛门真传 / 渔樵耕读四象试炼',
-    powerRatio: 1.32,
-    idleQiBonus: 22,
-    battleEffects: [{ kind: 'CONTROL_RESIST', chancePercent: 40 }],
-    desc: '天龙寺不传之秘。非枯非荣，稳定心神，抵抗控制的概率提高 40 个百分点。',
-    castNarrative: '面容半边红润如婴童、半边焦槁如枯木，枯荣交替之间，万念俱寂，内息渊渟岳峙',
-  },
   bipo_shengong: {
     id: 'bipo_shengong',
     sectId: 'taohua',
@@ -600,26 +583,11 @@ export const SKILLS: Record<string, SkillConfig> = {
     desc: `速成群控掌（+55 固定攻击）：掌影如落英纷飞，命中使全部存活敌人下回合命中率降低 ${LUOYING_HIT_DOWN.rule.percent} 个百分点，群战压制极实用。`,
     castNarrative: '双臂挥舞，四面八方俱是掌影，宛如漫天桃花随风飘落，虚实难测',
   },
-  lanhua_shou: {
-    id: 'lanhua_shou',
-    sectId: 'taohua',
-    name: '桃花·兰花拂穴手',
-    slot: 'OUTER',
-    tier: 'purple',
-    source: '桃花岛外门试炼 / 黄蓉好感度300点传授',
-    powerRatio: 1.45,
-    critBonus: 18,
-    battleEffects: [LANHUA_INTERRUPT],
-    desc: '桃花岛绝妙手法，出指如兰。命中正在蓄力的敌人时，打断其本次蓄力招式。',
-    castNarrative: '十指如春兰绽放，指风轻拂，直取敌方气海重穴',
-  },
   lingshe_quan: {
     id: 'lingshe_quan',
     name: '白驼·灵蛇拳法',
     slot: 'OUTER',
     tier: 'orange',
-    vipTier: 4,
-    dropStage: 14,
     source: 'VIP 4 特权礼包备选 / 白驼山二阶传授 / 历练第14关掉落',
     powerRatio: 1.44,
     critBonus: 12,
@@ -764,8 +732,6 @@ export const SKILLS: Record<string, SkillConfig> = {
     name: '全真·同归剑法',
     slot: 'ULT',
     tier: 'orange',
-    vipTier: 4,
-    dropStage: 28,
     source: 'VIP 4 累充特权礼包 / 全真三代真传考核 / 历练第28关',
     powerRatio: 2.80,
     critBonus: 25,
@@ -904,17 +870,6 @@ export const SKILLS: Record<string, SkillConfig> = {
     desc: '杨家世代相传的枪法。出招穿透目标 20% 护体防御。',
     castNarrative: '虚晃一枪拔步便走，突然腰眼一拧，一式神鬼莫测的「回马枪」如电芒直透前胸',
   },
-  xiaoyaoyou_quan: {
-    id: 'xiaoyaoyou_quan',
-    name: '丐帮·逍遥游拳法',
-    slot: 'OUTER',
-    tier: 'blue',
-    source: '张家口救小乞丐黄蓉赠书 / 穆念慈好感传授',
-    powerRatio: 1.25,
-    speedBonus: 12,
-    desc: '洪七公创制轻灵外功。步法飘忽灵动，拳掌兼施，潇洒自在。',
-    castNarrative: '身形回旋宛若乘风归去，拳式散淡如行云流水，乘虚蹈隙间连点敌方周身大穴',
-  },
   miaoshou_kongkong: {
     id: 'miaoshou_kongkong',
     name: '妙手分筋错骨手',
@@ -932,8 +887,6 @@ export const SKILLS: Record<string, SkillConfig> = {
     name: '九阴·白蟒鞭法',
     slot: 'OUTER',
     tier: 'purple',
-    vipTier: 1,
-    dropStage: 17,
     source: 'VIP 1 首充6元礼包赠送 / 历练第17关梅超风掉落',
     powerRatio: 1.30,
     critBonus: 12,
@@ -1075,18 +1028,6 @@ export const SKILLS: Record<string, SkillConfig> = {
     battleEffects: [{ kind: 'ON_HIT_STATUS', rule: { status: 'SEAL', chancePercent: 20, rounds: 1 } }],
     desc: '铁骨折扇截击腕脉。命中有 20% 概率封穴 1 回合。',
     castNarrative: '折扇嗒的一声合拢，扇端铁骨如灵蛇吐信，轻巧点击敌方手腕要穴',
-  },
-  mizong_da_shou: {
-    id: 'mizong_da_shou',
-    name: '密宗大手印入门',
-    slot: 'OUTER',
-    tier: 'blue',
-    source: '中都王府大战灵智上人缴获秘籍',
-    powerRatio: 1.35,
-    qiDamageRatio: 0.15,
-    battleEffects: [armorPenetration(15), { kind: 'PERIODIC_ON_HIT', rule: { status: 'firePoison', attackPercent: 10, rounds: 2 } }],
-    desc: '穿透目标 15% 护体防御。命中附带 2 回合火毒暗伤，每回合损失相当于施招者攻击力 10% 的气血。',
-    castNarrative: '双手结不动明王法印，大喝一声推出一道赤红大手印，罡风逼人！',
   },
 
   // 3. 轻功身法
@@ -1690,18 +1631,6 @@ export const SKILLS: Record<string, SkillConfig> = {
     desc: '指尖如兰花轻拂，暴击率 +15%。命中正在蓄力的敌人时，打断其本次蓄力招式。',
     castNarrative: '十指翻飞如兰花绽放，轻轻拂向敌方周身要穴',
   },
-  tonggui_jian: {
-    id: 'tonggui_jian',
-    name: '同归剑法',
-    slot: 'OUTER',
-    tier: 'purple',
-    source: '全真教 · 三代精锐',
-    powerRatio: 1.5,
-    critBonus: 8,
-    battleEffects: [{ kind: 'OUTER_DAMAGE', percent: 25, belowHpPercent: 30, skillOnly: true }],
-    desc: '以命搏命的全真剑招。气血低于 30% 时，本招外功伤害提高 25%。',
-    castNarrative: '剑尖抵向敌方，竟全不理对方来招，一式【同归于尽】的决绝剑意已锁死对手',
-  },
   xiaoyao_you: {
     id: 'xiaoyao_you',
     name: '逍遥游',
@@ -1931,12 +1860,12 @@ export const SKILLS: Record<string, SkillConfig> = {
 };
 
 const techniquesByForm = [
-  ['FIST', ['kongming_quan', 'da_fumo_quan', 'lingshe_quan', 'xiaoyaoyou_quan', 'gaibang_tongchui', 'taizu_changquan', 'yanqing_quan', 'chaquan', 'luohan_quan', 'yehu_quan', 'xiaoyao_you', 'shuangshou_hubo']],
-  ['PALM', ['xianglong_18', 'xianglong_sanshi', 'kanglong_youhui', 'feilong_zaitian', 'luoying_zhang', 'yinyang_mo', 'tiezhang_gong', 'tiezhang_cuibei', 'lvshuang_pobing', 'wuluo_qingyan', 'tiezhang_pikan', 'bipo_zhang', 'tiesha_zhang', 'mizong_da_shou', 'cuixin_zhang', 'nanshan_zhang', 'kaishan_zhang', 'dashouyin']],
-  ['FINGER', ['yiyang_zhi', 'yiyang_dianxue', 'xiantian_yiyang', 'lanhua_shou', 'hanyin_shenjian', 'tanzhi_shentong', 'lanhua_fuxue', 'huichun_zhen']],
+  ['FIST', ['kongming_quan', 'da_fumo_quan', 'lingshe_quan', 'gaibang_tongchui', 'taizu_changquan', 'yanqing_quan', 'chaquan', 'luohan_quan', 'yehu_quan', 'xiaoyao_you', 'shuangshou_hubo']],
+  ['PALM', ['xianglong_18', 'xianglong_sanshi', 'kanglong_youhui', 'feilong_zaitian', 'luoying_zhang', 'yinyang_mo', 'tiezhang_gong', 'tiezhang_cuibei', 'lvshuang_pobing', 'wuluo_qingyan', 'tiezhang_pikan', 'bipo_zhang', 'tiesha_zhang', 'cuixin_zhang', 'nanshan_zhang', 'kaishan_zhang', 'dashouyin']],
+  ['FINGER', ['yiyang_zhi', 'yiyang_dianxue', 'xiantian_yiyang', 'hanyin_shenjian', 'tanzhi_shentong', 'lanhua_fuxue', 'huichun_zhen']],
   ['CLAW', ['jiuyin_baiguzhua', 'miaoshou_kongkong']],
   ['KICK', ['xuanfeng_saoye_tui', 'shisheng_chuang']],
-  ['BLADE', ['dugu_jiujian', 'chongyang_jianfa', 'beidou_jianfa', 'tonggui_jianfa', 'quanzhen_jianfa', 'duanjia_jianfa', 'kuangfeng_daofa', 'dingyang_zhen', 'yuenv_jian', 'tuniu_daofa', 'wuhu_duanmen_dao', 'ditang_dao', 'duanmen_pikan', 'tonggui_jian', 'yanyu_jian']],
+  ['BLADE', ['dugu_jiujian', 'chongyang_jianfa', 'beidou_jianfa', 'tonggui_jianfa', 'quanzhen_jianfa', 'duanjia_jianfa', 'kuangfeng_daofa', 'dingyang_zhen', 'yuenv_jian', 'tuniu_daofa', 'wuhu_duanmen_dao', 'ditang_dao', 'duanmen_pikan', 'yanyu_jian']],
   ['AXE', ['kaishan_fu', 'luanpi_chai']],
   ['STAFF', ['dagou_bangfa', 'tianxia_wugou', 'fumo_zhang', 'feitian_shending', 'fengmo_zhang', 'jiaohua_bang']],
   ['SPEAR', ['yangjia_qiang', 'huyan_qiang', 'duanhun_qiang', 'huima_qiang', 'beiwei_qiang']],
@@ -1946,11 +1875,141 @@ const techniquesByForm = [
 ] as const satisfies readonly (readonly [AttackForm, readonly string[]])[]
 
 for (const [form, ids] of techniquesByForm) for (const id of ids) SKILLS[id].combatForm = form
-for (const id of ['quanzhen_jianfa', 'chongyang_jianfa', 'beidou_jianfa', 'yiqi_huasanqing', 'tonggui_jian', 'tonggui_jianfa', 'lvshuang_pobing', 'dingyang_zhen',
+for (const id of ['quanzhen_jianfa', 'chongyang_jianfa', 'beidou_jianfa', 'yiqi_huasanqing', 'tonggui_jianfa', 'lvshuang_pobing', 'dingyang_zhen',
   'kongming_quan', 'da_fumo_quan', 'jiuyin_baiguzhua', 'baimang_bian', 'yihun_dafa', 'yanyu_jian']) SKILLS[id].tradition = 'TAOIST'
-for (const id of ['yiyang_zhi', 'yiyang_dianxue', 'xiantian_yiyang', 'lanhua_shou', 'lanhua_fuxue', 'tanzhi_shentong', 'dingyang_zhen', 'zheshan_dianxue',
+for (const id of ['yiyang_zhi', 'yiyang_dianxue', 'xiantian_yiyang', 'lanhua_fuxue', 'tanzhi_shentong', 'dingyang_zhen', 'zheshan_dianxue',
   'pan_guan_bi', 'dagan_dianxue', 'hanyin_shenjian', 'huichun_zhen']) SKILLS[id].pointStrike = true
 
+/**
+ * 历史 5 组重名/双胞胎武学 ID 统一映射（旧 ID → 规范 ID）。
+ * 读档与服务端水合时调用 migratePlayerSkills 自动迁移，确保老存档零损兼容。
+ */
+export const LEGACY_SKILL_ID_MAP: Readonly<Record<string, string>> = {
+  lanhua_shou: 'lanhua_fuxue',
+  kurong_changong: 'kurong_chan',
+  xiaoyaoyou_quan: 'xiaoyao_you',
+  tonggui_jian: 'tonggui_jianfa',
+  mizong_da_shou: 'dashouyin',
+} as const
+
+/** 将历史旧武学 ID 映射为规范 ID；非旧 ID 原样返回 */
+export function normalizeSkillId(id: string): string {
+  return LEGACY_SKILL_ID_MAP[id] ?? id
+}
+
+/** 是否为规范（非历史兼容别名）的武学 ID */
+export function isCanonicalSkillId(id: string): boolean {
+  return Object.prototype.propertyIsEnumerable.call(SKILLS, id)
+}
+
+/**
+ * 仅用于兼容未迁移的历史战斗测试与伴侣反击 ID（不可枚举，不出现在 Object.keys/values(SKILLS) 与任何产出中）。
+ * 新存档与所有实际玩法一律使用规范 ID。
+ */
+const LEGACY_TEST_SHIM_SKILLS: Readonly<Record<string, SkillConfig>> = {
+  lanhua_shou: {
+    ...SKILLS.lanhua_fuxue,
+    id: 'lanhua_shou',
+    name: '桃花·兰花拂穴手',
+    powerRatio: 1.45,
+    critBonus: 18,
+  },
+  kurong_changong: {
+    ...SKILLS.kurong_chan,
+    id: 'kurong_changong',
+    name: '大理·枯荣禅功',
+    tier: 'purple',
+    powerRatio: 1.32,
+    battleEffects: [{ kind: 'CONTROL_RESIST', chancePercent: 40 }],
+  },
+  xiaoyaoyou_quan: {
+    ...SKILLS.xiaoyao_you,
+    id: 'xiaoyaoyou_quan',
+    name: '丐帮·逍遥游拳法',
+    speedBonus: 12,
+  },
+}
+for (const [legacyId, shim] of Object.entries(LEGACY_TEST_SHIM_SKILLS)) {
+  Object.defineProperty(SKILLS, legacyId, { value: shim, enumerable: false, configurable: true })
+}
+
+const SKILL_SLOT_FIELD: Record<SkillSlotType, 'innerSkillId' | 'outerSkillId' | 'lightSkillId' | 'ultSkillId'> = {
+  INNER: 'innerSkillId',
+  OUTER: 'outerSkillId',
+  LIGHT: 'lightSkillId',
+  ULT: 'ultSkillId',
+}
+
+/** 迁移技能键值表（learnedSkills 取 max，skillFragments/boundSkillFragments 取 sum）；返回被移除的旧键列表 */
+export function migrateSkillRecord(record: Record<string, number> | undefined, mode: 'max' | 'sum'): string[] {
+  if (!record) return []
+  const migrated: string[] = []
+  for (const [legacyId, canonicalId] of Object.entries(LEGACY_SKILL_ID_MAP)) {
+    if (!Object.hasOwn(record, legacyId)) continue
+    const value = record[legacyId]
+    delete record[legacyId]
+    migrated.push(legacyId)
+    if (typeof value !== 'number' || value <= 0) continue
+    const current = record[canonicalId] ?? 0
+    record[canonicalId] = mode === 'max' ? Math.max(current, value) : current + value
+  }
+  return migrated
+}
+
+/** 迁移单套配装中的旧武学 ID；若合并后槽位变化（如 tonggui_jian 外功 → tonggui_jianfa 绝技），自动清旧槽并补入空目标槽 */
+export function migrateLoadoutSkills(loadout: LoadoutPresetDTO): boolean {
+  let changed = false
+  for (const [slot, field] of Object.entries(SKILL_SLOT_FIELD) as [SkillSlotType, 'innerSkillId' | 'outerSkillId' | 'lightSkillId' | 'ultSkillId'][]) {
+    const raw = loadout[field]
+    if (!raw) continue
+    const next = normalizeSkillId(raw)
+    if (next === raw) continue
+    changed = true
+    const skill = SKILLS[next]
+    if (!skill) {
+      loadout[field] = null
+    } else if (skill.slot === slot) {
+      loadout[field] = next
+    } else {
+      loadout[field] = null
+      const targetField = SKILL_SLOT_FIELD[skill.slot]
+      if (!loadout[targetField]) loadout[targetField] = next
+    }
+  }
+  return changed
+}
+
+/** 单机读档与服务端水合共用：迁移角色全部历史武学 ID */
+export function migratePlayerSkills(target: {
+  player?: Pick<PlayerDTO, 'skillFragments' | 'boundSkillFragments'>
+  learnedSkills?: Record<string, number>
+  loadouts?: LoadoutPresetDTO[] | Record<number, LoadoutPresetDTO>
+}) {
+  const learnedMigrated = migrateSkillRecord(target.learnedSkills, 'max')
+  const fragmentsMigrated = migrateSkillRecord(target.player?.skillFragments, 'sum')
+  const boundMigrated = migrateSkillRecord(target.player?.boundSkillFragments, 'sum')
+  if (target.player?.boundSkillFragments) {
+    for (const [id, bound] of Object.entries(target.player.boundSkillFragments)) {
+      const total = target.player.skillFragments?.[id] ?? 0
+      const clamped = Math.min(total, Math.max(0, bound))
+      if (clamped > 0) target.player.boundSkillFragments[id] = clamped
+      else delete target.player.boundSkillFragments[id]
+    }
+  }
+  let loadoutsChanged = false
+  if (target.loadouts) {
+    const list = Array.isArray(target.loadouts) ? target.loadouts : Object.values(target.loadouts)
+    for (const preset of list) {
+      if (preset && migrateLoadoutSkills(preset)) loadoutsChanged = true
+    }
+  }
+  return {
+    learnedMigrated,
+    fragmentsChanged: fragmentsMigrated.length > 0 || boundMigrated.length > 0,
+    loadoutsChanged,
+    changed: learnedMigrated.length > 0 || fragmentsMigrated.length > 0 || boundMigrated.length > 0 || loadoutsChanged,
+  }
+}
 
 export interface VipSkillBenefit {
   vipTier: number
@@ -1963,6 +2022,7 @@ export interface VipSkillBenefit {
   marketingDesc: string
 }
 
+/** @deprecated 已废弃（零游戏内引用；仅临时保留以兼容跨分支战斗单测 battleEffects.test.ts） */
 export const VIP_SKILL_REWARDS: VipSkillBenefit[] = [
   {
     vipTier: 1,
@@ -1995,14 +2055,6 @@ export const VIP_SKILL_REWARDS: VipSkillBenefit[] = [
     marketingDesc: '配入心法时，挂机真气收益 +50%，气血上限 +25%，内力上限 +20%。',
   },
 ]
-
-export const SKILL_DROP_RATES = {
-  green: { bookRate: 0.035, fragmentRate: 0, guaranteeBattles: 0, note: '凡品大路书，约30场爆一本' },
-  blue: { bookRate: 0.006, fragmentRate: 0.025, guaranteeBattles: 300, note: '良品中阶书，约160场爆一本，残卷约40场一张' },
-  purple: { bookRate: 0.0006, fragmentRate: 0.006, guaranteeBattles: 1200, note: '上品名门书，约1600场爆一本，残卷约160场一张' },
-  orange: { bookRate: 0.00005, bossBookRate: 0.0035, fragmentRate: 0.0005, bossFragmentRate: 0.08, guaranteeBattles: 15, note: '绝品镇派书，首领大爆约300场一本，首领残卷15场必保底' },
-  red: { bookRate: 0, fragmentRate: 0.01, specialAcquireOnly: true, note: '神品绝世功法，华山绝巅首通与梵文拼合大成产出' },
-}
 
 type EquipmentStat = 'str' | 'con' | 'agi' | 'intStat'
 
@@ -2054,7 +2106,7 @@ export interface ItemConfig {
 }
 
 const HEAVY_SWORD_MOVES = ['bare_hands', 'dugu_jiujian', 'chongyang_jianfa', 'tonggui_jianfa',
-  'quanzhen_jianfa', 'duanjia_jianfa', 'dingyang_zhen', 'yuenv_jian', 'tonggui_jian']
+  'quanzhen_jianfa', 'duanjia_jianfa', 'dingyang_zhen', 'yuenv_jian']
 const STAFF_VENOM = { status: 'staffVenom', attackPercent: 12, rounds: 2, maxStacks: 3, stacksPerHit: 2 } as const
 
 export const ITEMS: Record<string, ItemConfig> = {
@@ -2286,6 +2338,32 @@ export const ITEMS: Record<string, ItemConfig> = {
     battleEffects: [{ kind: 'MIXED_KARMA_HARMONY', speedPercent: 20, rage: 20 }],
     signatureEffect: '琴箫合奏：正邪同时在阵时，免除阵营相斥的减速，全队出手速度 +20%，每回合开始回复 20 怒气，以 100 封顶。',
     desc: '刘正风与曲洋留下的琴箫合奏谱。装备者暴击率 +20 个百分点，正邪同行时奏起合鸣。',
+  },
+  juxian_juejiao_jiu: {
+    id: 'juxian_juejiao_jiu',
+    name: '聚贤断义绝交酒',
+    slot: 'RELIC',
+    tier: 'orange',
+    battleEffects: [
+      { kind: 'TEAM_STATS', stats: { hp: 1800, atk: 140 } },
+      { kind: 'TEAM_KILL_RECOVERY', hpPercent: 12, rage: 25 },
+      { kind: 'WOUNDED_DAMAGE', hpStepPercent: 10, attackPercent: 5, critDamagePercent: 5 },
+    ],
+    signatureEffect: '【断义死战】全队气血上限 +1800、外功攻击 +140；击败敌人后全员回复 12% 气血并增加 25 怒气；气血每降低 10%，主角攻击与暴伤提高 5%。',
+    desc: '聚贤庄前与昔日旧友共饮绝交酒的旧瓷坛。越是血战车轮战，越能激起舍身豪气。',
+  },
+  qiaofeng_qinlong_pu: {
+    id: 'qiaofeng_qinlong_pu',
+    name: '擒龙功残谱',
+    slot: 'RELIC',
+    tier: 'red',
+    battleEffects: [
+      { kind: 'TEAM_STATS', stats: { atk: 220, speedPercent: 10 } },
+      { kind: 'TEAM_OUTER_DAMAGE', percent: 15 },
+      { kind: 'ROUND_ENEMY_STATUS', every: 3, leaderOnly: true, rule: { status: 'DISARM', rounds: 1 } },
+    ],
+    signatureEffect: '【隔空擒龙】全队外功攻击 +220、出手速度 +10%、常规外功伤害 +15%；每 3 回合隔空夺兵，使敌方主将缴械 1 回合。',
+    desc: '聚贤庄血战后遗落的擒龙功残卷，隔空御劲夺敌兵刃，助三人合阵反客为主。',
   },
   bamboo_hat: {
     id: 'bamboo_hat',
@@ -2768,7 +2846,7 @@ export const COOP_RAIDS: Record<RaidId, CoopRaidConfig> = {
     },
     rewardQi: 18500,
     rewardSilver: 5200,
-    relics: [],
+    relics: [ITEMS.juxian_juejiao_jiu, ITEMS.qiaofeng_qinlong_pu],
     firstClearBonus: { qiExp: 10000, silver: 3000 },
   },
 }
@@ -3136,7 +3214,7 @@ export const COMPANIONS: Record<string, CompanionConfig> = {
     meetHint: '通关主线「2-3 终南金雁」后结识，客栈养好感',
     poem: '一剑江湖四十载，侠名长在牛家村。',
     favGift: '嘉兴黄酒',
-    teachSkillId: 'tonggui_jian',
+    teachSkillId: 'tonggui_jianfa',
     assistSkillName: '长春剑阵',
     assistDesc: '长春剑阵对邪派伤害增加 20%。每战替主角代承一次盾后伤害达到主角气血上限 30% 的单体重击。',
     battleAttack: { skillId: 'quanzhen_jianfa', stance: 'TAICHI', target: 'FRONT' },

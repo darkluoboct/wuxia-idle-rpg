@@ -2,6 +2,7 @@
 import { computed, nextTick, onActivated, onDeactivated, ref, shallowRef, watch } from 'vue'
 import { ArrowLeft } from 'lucide-vue-next'
 import { backpackCapacity, HERBS, ITEMS, MEDICINES, SKILLS, type ItemConfig } from '@/config/gameData'
+import { REDEEMABLE_RED_SKILL_IDS } from '@/config/gachaData'
 import { equipmentType, EQUIP_SLOT_META, medicineType, TIER_META } from '@/config/uiMeta'
 import { EQUIPMENT_SLOTS as slotOrder, type EquipmentWearer } from '@/composables/useEquipmentWearer'
 import type { EquipSlotType, TierColor } from '@/network/protocol'
@@ -46,6 +47,11 @@ const skillTrigger = ref('')
 const slotFilter = ref<EquipSlotType | 'ALL'>('ALL')
 const showStorage = ref(false)
 const selectedId = ref<string>()
+const selectedRedSkillId = ref(REDEEMABLE_RED_SKILL_IDS[0] ?? 'xianglong_18')
+const redSkillOptions = computed(() => [...REDEEMABLE_RED_SKILL_IDS]
+  .map((id) => SKILLS[id])
+  .filter(Boolean)
+  .sort((a, b) => Number(!!player.learnedSkills[b.id]) - Number(!!player.learnedSkills[a.id])))
 const returnSlot = computed(() => props.slotRequest?.slot)
 const showComparison = ref(false)
 const equipMessage = ref('')
@@ -76,11 +82,27 @@ const supplies = computed<Supply[]>(() => {
     const herb = HERBS[id]
     if (herb && count > 0) result.push({ ...herb, count, source: herb.mapName, glyph: '药', kind: 'HERB', type: '材料 · 药材' })
   }
+  const vouchers = player.player.redFragmentVouchers ?? 0
+  if (vouchers > 0) {
+    result.push({
+      id: '__red_fragment_voucher__',
+      name: '神品武学自选残页',
+      tier: 'red',
+      count: vouchers,
+      desc: '由满觉醒或满好感溢出伙伴信物折换而来，可任选一门神品武学兑换同名残页。',
+      iconId: 'skill-fragment',
+      glyph: '卷',
+      kind: 'FRAGMENT',
+      type: '自选券 · 神品残页',
+    })
+  }
   for (const [id, count] of Object.entries(player.player.skillFragments ?? {})) {
     const skill = SKILLS[id]
     if (!skill || count <= 0) continue
-    const desc = player.learnedSkills[id] ? '参悟同名武学时可用残页抵扣真气。' : '习得同名武学后，可在参悟时用残页抵扣真气。'
-    result.push({ id, name: `《${skill.name}》残页`, tier: skill.tier, count, desc, iconId: 'skill-fragment', glyph: '卷', kind: 'FRAGMENT', type: '武学材料 · 残页' })
+    const bound = Math.min(count, player.player.boundSkillFragments?.[id] ?? 0)
+    const boundNote = bound > 0 ? ` 其中 ${bound} 张为师门绑定，不可上架鬼市摊位，参悟时优先消耗。` : ''
+    const desc = (player.learnedSkills[id] ? '参悟同名武学时可用残页抵扣真气。' : '习得同名武学后，可在参悟时用残页抵扣真气。') + boundNote
+    result.push({ id, name: `《${skill.name}》残页`, tier: skill.tier, count, desc, iconId: 'skill-fragment', glyph: '卷', kind: 'FRAGMENT', type: bound > 0 ? '武学材料 · 含绑定残页' : '武学材料 · 残页' })
   }
   return result
 })
@@ -252,6 +274,22 @@ function onEscape(event: KeyboardEvent) {
           <h4 class="text-gold">用途</h4>
           <p class="text-ink2">{{ selectedSupply.desc }}</p>
           <p v-if="selectedSupply.source" class="hint">来源 · {{ selectedSupply.source }}</p>
+          <div v-if="selectedSupply.id === '__red_fragment_voucher__'" class="mt-3 space-y-2 border-t border-line pt-3">
+            <label class="block space-y-1 text-sm">
+              <span>选择兑换的神品武学</span>
+              <select v-model="selectedRedSkillId" class="field w-full">
+                <option v-for="sk in redSkillOptions" :key="sk.id" :value="sk.id">
+                  《{{ sk.name }}》{{ player.learnedSkills[sk.id] ? '（已习得）' : '' }} · 现有 {{ player.player.skillFragments?.[sk.id] ?? 0 }} 张
+                </option>
+              </select>
+            </label>
+            <div class="flex flex-wrap gap-2">
+              <button type="button" class="btn btn-sm btn-gold" :disabled="store.onlineActionBusy || selectedSupply.count < 1"
+                @click="store.redeemRedFragment(selectedRedSkillId, 1)">兑换 ×1</button>
+              <button v-if="selectedSupply.count > 1" type="button" class="btn btn-sm" :disabled="store.onlineActionBusy"
+                @click="store.redeemRedFragment(selectedRedSkillId, selectedSupply.count)">全部兑换 ×{{ selectedSupply.count }}</button>
+            </div>
+          </div>
         </template>
       </div>
       <footer v-if="selectedGear" class="equip-footer">

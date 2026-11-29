@@ -4,6 +4,8 @@ import { useGameStore } from '@/stores/gameStore'
 import { IS_MOCK_MODE } from '@/network/apiClient'
 import { mockDuelOpponent } from '@/network/mockEngine'
 import { computeDerivedStats } from '../../../shared/battle.ts'
+import { SKILLS } from '@/config/gameData'
+import { REDEEMABLE_RED_SKILL_IDS } from '@/config/gachaData'
 import { STANCE_META, TIER_META } from '@/config/uiMeta'
 import { hasGhostCostume } from '../../../shared/player.ts'
 import { jianghuHour } from '../../../shared/combatMeta.ts'
@@ -34,6 +36,11 @@ const ghostArea = ref<'暗拍与旧物' | '蒙面摊市' | '鬼市铁匠炉'>('�
 const isMidnight = computed(() => [23, 0].includes(jianghuHour(new Date(store.worldTime))))
 const avoidsInspection = computed(() => isMidnight.value && hasGhostCostume(store.currentLoadout))
 const inspectionRisk = computed(() => store.currentSect?.alignment === 'RIGHTEOUS' && !ghostMasked.value && !avoidsInspection.value)
+const redSkillOptions = computed(() => [...REDEEMABLE_RED_SKILL_IDS]
+  .map((id) => SKILLS[id])
+  .filter(Boolean)
+  .sort((a, b) => Number(!!store.learnedSkills[b.id]) - Number(!!store.learnedSkills[a.id])))
+const selectedRedSkillId = ref(REDEEMABLE_RED_SKILL_IDS[0] ?? 'xianglong_18')
 const masters = ['huangyaoshi','ouyangfeng','yideng','hongqigong','wangchongyang'] as const
 /* 五绝（东邪 / 西毒 / 南帝 / 北丐 / 中神通），数据与策划案 01、08 册一致 */
 const fiveGreats: { title: string; nickname: string; sect: string; stance: StanceType; poem: string }[] = [
@@ -79,7 +86,45 @@ function fiveGreatsOpponent(p: (typeof fiveGreats)[0]) {
         </span>
       </div>
 
-      <InnWorkbench v-if="sub === 'INN'" />
+      <template v-if="sub === 'INN'">
+        <div v-if="store.overflowTokenList.length || store.redFragmentVouchers > 0"
+          class="well flex shrink-0 flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
+          aria-label="溢出信物与神品自选残页">
+          <div class="flex flex-wrap items-center gap-2">
+            <span v-if="store.overflowTokenList.length" class="text-ink2">
+              溢出信物（{{ store.overflowTokenList.map((e) => `${e.name}×${e.tokens}`).join('、') }}）可折换神品自选残页
+              <b class="text-gold">×{{ store.overflowTokenVouchers }}</b>
+            </span>
+            <span v-if="store.redFragmentVouchers > 0" class="text-ink2">
+              现有神品武学自选残页 <b class="tier-red tier-text">×{{ store.redFragmentVouchers }}</b>
+            </span>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button v-if="store.overflowTokenList.length" class="btn btn-sm btn-gold" :disabled="store.onlineActionBusy"
+              @click="store.exchangeOverflowTokens()">
+              一键折换 · +{{ store.overflowTokenVouchers }} 张
+            </button>
+            <WorkbenchDialog v-if="store.redFragmentVouchers > 0" title="兑换神品武学残页" label="兑换神品残页">
+              <p class="hint">当前持有神品武学自选残页 <b class="text-gold">{{ store.redFragmentVouchers }}</b> 张，可任选一门神品武学兑换同名残页。</p>
+              <label class="mt-2 block space-y-1 text-sm">
+                <span>选择神品武学</span>
+                <select v-model="selectedRedSkillId" class="field w-full">
+                  <option v-for="sk in redSkillOptions" :key="sk.id" :value="sk.id">
+                    《{{ sk.name }}》{{ store.learnedSkills[sk.id] ? '（已习得）' : '' }} · 现有残页 {{ store.player.skillFragments?.[sk.id] ?? 0 }}
+                  </option>
+                </select>
+              </label>
+              <div class="mt-3 flex flex-wrap gap-2">
+                <button class="btn btn-sm btn-gold" :disabled="store.onlineActionBusy || store.redFragmentVouchers < 1"
+                  @click="store.redeemRedFragment(selectedRedSkillId, 1)">兑换 ×1</button>
+                <button v-if="store.redFragmentVouchers > 1" class="btn btn-sm" :disabled="store.onlineActionBusy"
+                  @click="store.redeemRedFragment(selectedRedSkillId, store.redFragmentVouchers)">全部兑换 ×{{ store.redFragmentVouchers }}</button>
+              </div>
+            </WorkbenchDialog>
+          </div>
+        </div>
+        <InnWorkbench />
+      </template>
       <ShopPanel v-else-if="sub === 'SHOP'" />
       <template v-else-if="sub === 'GHOST'">
         <header class="workbench-toolbar border-b border-line pb-2" aria-label="鬼市夜行状态">

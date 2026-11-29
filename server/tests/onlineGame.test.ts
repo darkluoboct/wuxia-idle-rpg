@@ -8,19 +8,19 @@ import rateLimit from '@fastify/rate-limit'
 import websocket from '@fastify/websocket'
 import Fastify from 'fastify'
 import pg from 'pg'
-import { COMPANIONS, COOP_RAIDS, INN_GIFT_COST, ITEMS, ONLINE_MAPS, SKILLS } from '../../shared/gameData.ts'
+import { COMPANIONS, COOP_RAIDS, INN_GIFT_COST, ITEMS, migratePlayerSkills, ONLINE_MAPS, SKILLS } from '../../shared/gameData.ts'
 import { GAIBANG_FINAL_DISHES, gaibangDishFlag } from '../../shared/gaibang.ts'
 import { DAILY_TASKS, INGOT } from '../../shared/economy.ts'
 import { DISHES, FEAST_TARGET_FLAG } from '../../shared/feast.ts'
 import { FTUE_QUESTS } from '../../shared/ftueQuests.ts'
-import { GACHA_DUP_TOKENS, GACHA_HARD_PITY, GACHA_SINGLE_COST, REUNION_TICKET_COST } from '../../shared/gacha.ts'
+import { GACHA_DUP_TOKENS, GACHA_HARD_PITY, GACHA_SINGLE_COST, REUNION_TICKET_COST, tokensToRedVouchers } from '../../shared/gacha.ts'
 import { STALL, stallGoods } from '../../shared/stalls.ts'
 import { arenaDay, arenaWindow, DAGOU_ELDER, DAGOU_STAFF, isArenaDay, nextArenaDay } from '../../shared/artifacts.ts'
 import { AUCTION_BID_STEP, AUCTION_SOFT_CLOSE_MS, auctionDay, auctionDividendAt, auctionLot, auctionWindow } from '../../shared/ghostAuction.ts'
 import { computeDerivedStats } from '../../shared/battle.ts'
 import { huashanSeason } from '../../shared/huashan.ts'
 import { createStarterCharacter, innVisitDay, legacyAcupoints } from '../../shared/player.ts'
-import type { AnnouncementDTO, ChatBootstrapDTO, RoomNoticesDTO, MailDTO, ArtifactBoardDTO, ArtifactResult, AuctionBoardDTO, AuctionResult, AwakenResult, BattleReportDTO, BountyBoardDTO, BountyEntryDTO, FeastResult, FtueClaimResult, GachaResult, GameAction, HuashanBoardDTO, HuashanResult, IdleGain, LibraryResult, LibraryStatusDTO, OriginId, PlayerSnapshot, RaidId, RaidMirrorBoardDTO, ReunionResult, RoomPlayerDTO, ShopGoodsDTO, ChatMessageDTO, ChatPrivateBoardDTO, ChatSendDTO, SectContestBoardDTO, SectContestResult, SectResult, StallBoardDTO, StallResult, StoryAdventureResult, StoryChallengeResult, TrialChallengeResult, TrialPatrolStatusDTO, TrialReplayResult, WsServerEvent, XiangyangBoardDTO, XiangyangResult } from '../../shared/protocol.ts'
+import type { AnnouncementDTO, ChatBootstrapDTO, RoomNoticesDTO, MailDTO, ArtifactBoardDTO, ArtifactResult, AuctionBoardDTO, AuctionResult, AwakenResult, BattleReportDTO, BountyBoardDTO, BountyEntryDTO, FeastResult, ForgeResult, FtueClaimResult, GachaResult, GameAction, HuashanBoardDTO, HuashanResult, IdleGain, LibraryResult, LibraryStatusDTO, OriginId, PlayerSnapshot, RaidId, RaidMirrorBoardDTO, RedFragmentRedeemResult, ReunionResult, RoomPlayerDTO, ShopGoodsDTO, ChatMessageDTO, ChatPrivateBoardDTO, ChatSendDTO, SectContestBoardDTO, SectContestResult, SectResult, StallBoardDTO, StallResult, StoryAdventureResult, StoryChallengeResult, TokenExchangeResult, TrialChallengeResult, TrialPatrolStatusDTO, TrialReplayResult, WsServerEvent, XiangyangBoardDTO, XiangyangResult } from '../../shared/protocol.ts'
 import { QUANZHEN_LIBRARY } from '../../shared/quanzhen.ts'
 import { sectChoreOf } from '../../shared/sectDaily.ts'
 import { fragmentGoodId } from '../../shared/sectExchange.ts'
@@ -575,9 +575,10 @@ describe('联机战斗', { skip: connection ? false : '请设置 GAME_TEST_DATAB
       assert.equal(firstClear.result.survivedRounds, 15)
       assert.deepEqual(firstClear.result.events.filter((event) => event.opponentEntry).map(({ round }) => round), [4, 7, 10, 13])
       assert.ok(firstClear.result.events.at(-1)?.segments.some((segment) => segment.type === 'tag' && segment.text.includes('1 人存活')))
-      const { rewardQi, rewardSilver, firstClearBonus } = COOP_RAIDS.juxian
-      const firstRewards = { qiExp: rewardQi + firstClearBonus!.qiExp, silver: rewardSilver + firstClearBonus!.silver, items: [] }
-      const repeatRewards = { qiExp: rewardQi, silver: rewardSilver, items: [] }
+      const { rewardQi, rewardSilver, firstClearBonus, relics } = COOP_RAIDS.juxian
+      const relicOf = (item: (typeof relics)[number]) => ({ id: item.id, name: item.name, tier: item.tier })
+      const firstRewards = { qiExp: rewardQi + firstClearBonus!.qiExp, silver: rewardSilver + firstClearBonus!.silver, items: [relicOf(relics[0])] }
+      const repeatRewards = { qiExp: rewardQi, silver: rewardSilver, items: [relicOf(relics[1])] }
       const expectedRewards = [firstRewards, repeatRewards, firstRewards]
       for (const [index, report] of juxianReports.entries()) {
         assert.equal(report.battleId, firstClear.result.battleId)
@@ -1976,7 +1977,8 @@ describe('联机战斗', { skip: connection ? false : '请设置 GAME_TEST_DATAB
       assert.equal(first.snapshot.companionAffinity.hongqigong.form, 'awakened')
       const duplicate = await actor.act<GachaResult>('/market/gacha', { count: 1 })
       assert.equal(duplicate.result.draws[0].isNew, false)
-      assert.equal(duplicate.snapshot.companionAffinity.hongqigong.tokens, GACHA_DUP_TOKENS.red)
+      assert.equal(duplicate.snapshot.companionAffinity.hongqigong.tokens, 0)
+      assert.equal(duplicate.snapshot.player.redFragmentVouchers, tokensToRedVouchers(GACHA_DUP_TOKENS.red!))
     } finally {
       mock.method(Math, 'random', () => 0.99)
     }
@@ -2831,6 +2833,71 @@ describe('联机战斗', { skip: connection ? false : '请设置 GAME_TEST_DATAB
       for (const socket of sockets) socket.close()
     }
   })
+
+  it('阶段二：旧双胞胎武学水合迁移、紫/橙分解、全天洗炼与子时半价、师门绑定残页禁摆摊及溢出信物折换', async () => {
+    const actor = await createPlayer('p2_content_e2e')
+    // 1. 注入旧版双胞胎 ID 数据，验证水合读档自动合并，写操作落库清理旧行
+    await db.query(`INSERT INTO player_skills VALUES ($1, 'lanhua_shou', 3), ($1, 'tonggui_jian', 2), ($1, 'kurong_changong', 4)
+      ON CONFLICT (player_id, skill_id) DO UPDATE SET mastery = EXCLUDED.mastery`, [actor.id])
+    await db.query(`UPDATE player_loadouts SET preset = preset || '{"outerSkillId":"tonggui_jian","ultSkillId":null,"innerSkillId":"kurong_changong"}'::jsonb
+      WHERE player_id = $1 AND preset_idx = 1`, [actor.id])
+    await profile(actor.id, {
+      level: 25, silver: 10_000, currentMapId: 'jiaxing_suburb',
+      skillFragments: { lanhua_shou: 3, lanhua_fuxue: 2 },
+    })
+    const hydrated = await actor.read()
+    assert.equal(hydrated.learnedSkills.lanhua_shou, undefined)
+    assert.equal(hydrated.learnedSkills.lanhua_fuxue, 3)
+    assert.equal(hydrated.learnedSkills.kurong_chan, 4)
+    assert.equal(hydrated.learnedSkills.tonggui_jianfa, 2)
+    assert.equal(hydrated.player.skillFragments?.lanhua_fuxue, 5)
+    assert.equal(hydrated.loadouts[0].outerSkillId, null)
+    assert.equal(hydrated.loadouts[0].ultSkillId, 'tonggui_jianfa')
+    assert.equal(hydrated.loadouts[0].innerSkillId, 'kurong_chan')
+
+    // 2. 紫/橙装备分解与全天洗炼（非子时原价 / 子时半价）
+    await db.query(`INSERT INTO player_items (player_id, item_id) VALUES ($1, 'snow_hood'), ($1, 'wucan_baoyi') ON CONFLICT DO NOTHING`, [actor.id])
+    const salPurple = await actor.act<ForgeResult>('/equipment/forge', { action: 'salvage', itemId: 'snow_hood' })
+    assert.deepEqual(salPurple.result, { action: 'salvage', iron: 8, stones: 4 })
+    const salOrange = await actor.act<ForgeResult>('/equipment/forge', { action: 'salvage', itemId: 'wucan_baoyi' })
+    assert.deepEqual(salOrange.result, { action: 'salvage', iron: 16, stones: 8 })
+    // 写操作后确认旧 player_skills 行已清库
+    const { rows: oldRows } = await db.query(`SELECT skill_id FROM player_skills WHERE player_id = $1 AND skill_id IN ('lanhua_shou','tonggui_jian','kurong_changong')`, [actor.id])
+    assert.equal(oldRows.length, 0)
+
+    const dayMs = Date.parse('2026-11-13T12:00:00+08:00')
+    const midnightMs = Date.parse('2026-11-13T23:30:00+08:00')
+    fixedServerTime = dayMs
+    try {
+      const dayReforge = await actor.act<ForgeResult>('/equipment/forge', { action: 'reforge', itemId: 'qinggang_sword' })
+      assert.equal(dayReforge.result.action === 'reforge' && dayReforge.result.silver, 600)
+      fixedServerTime = midnightMs
+      const nightReforge = await actor.act<ForgeResult>('/equipment/forge', { action: 'reforge', itemId: 'qinggang_sword', lock: 'secondary' })
+      assert.equal(nightReforge.result.action === 'reforge' && nightReforge.result.silver, 450)
+    } finally {
+      fixedServerTime = undefined
+    }
+
+    // 3. 师门宝库兑换的残页标记绑定，禁止上架蒙面摊位
+    await profile(actor.id, { currentSectId: 'gaibang', sectRank: 3, sectContribution: 2000, skillFragments: {}, boundSkillFragments: {} })
+    await db.query(`INSERT INTO player_skills VALUES ($1, 'huntian_qigong', 1) ON CONFLICT DO NOTHING`, [actor.id])
+    const exchanged = await actor.act<SectResult>('/sect', { action: 'exchange', sectId: 'gaibang', goodId: fragmentGoodId('huntian_qigong'), count: 5 })
+    assert.equal(exchanged.snapshot.player.skillFragments?.huntian_qigong, 5)
+    assert.equal(exchanged.snapshot.player.boundSkillFragments?.huntian_qigong, 5)
+    const stallReject = await actor.post('/market/stalls', { action: 'list', kind: 'FRAGMENT', goodsId: 'huntian_qigong', qty: 1, unitPrice: 400 })
+    assert.equal(stallReject.statusCode, 409)
+    assert.equal(stallReject.json().code, 'STALL_OFFER_REJECTED')
+
+    // 4. 满觉醒伙伴囤积溢出信物折换神品自选残页并定向兑换
+    await companionState(actor.id, 'hongqigong', { met: true, recruited: true, affinity: 800, form: 'awakened', tokens: 15 })
+    const tokenRes = await actor.act<TokenExchangeResult>('/companions/exchange-tokens', {})
+    assert.deepEqual(tokenRes.result, { tokensSpent: 15, vouchersGained: 3, companions: ['hongqigong'] })
+    assert.equal(tokenRes.snapshot.companionAffinity.hongqigong.tokens, 0)
+    assert.equal(tokenRes.snapshot.player.redFragmentVouchers, 3)
+    const redeemRes = await actor.act<RedFragmentRedeemResult>('/market/redeem-red-fragment', { skillId: 'xianglong_18', count: 2 })
+    assert.deepEqual(redeemRes.result, { skillId: 'xianglong_18', count: 2, vouchersLeft: 1 })
+    assert.equal(redeemRes.snapshot.player.skillFragments?.xianglong_18, 2)
+  })
 })
 
 describe('反向代理后的来访 IP', () => {
@@ -2907,5 +2974,25 @@ describe('P0 无库基础组件测试', () => {
     assert.match(stmts[0], /idx_a.*'a;b'$/)
     assert.match(stmts[1], /idx_b/)
     assert.match(stmts[2], /^DO \$\$/)
+  })
+
+  it('migratePlayerSkills 正确合并 5 组历史双胞胎武学 ID 与配装槽位', () => {
+    const sample = {
+      player: { skillFragments: { lanhua_shou: 3, mizong_da_shou: 2 }, boundSkillFragments: { lanhua_shou: 2 } },
+      learnedSkills: { lanhua_shou: 4, lanhua_fuxue: 2, tonggui_jian: 3, kurong_changong: 2, xiaoyaoyou_quan: 3, mizong_da_shou: 1 },
+      loadouts: [{
+        presetIdx: 1 as const, name: '旧配装', stance: 'FIERCE' as const,
+        innerSkillId: 'kurong_changong', outerSkillId: 'tonggui_jian', lightSkillId: null, ultSkillId: null,
+        leftCompanionId: null, rightCompanionId: null, weaponId: null, armorId: null, accId: null, relicBookId: null,
+      }],
+    }
+    const result = migratePlayerSkills(sample)
+    assert.equal(result.changed, true)
+    assert.deepEqual(sample.learnedSkills, { lanhua_fuxue: 4, tonggui_jianfa: 3, kurong_chan: 2, xiaoyao_you: 3, dashouyin: 1 })
+    assert.deepEqual(sample.player.skillFragments, { lanhua_fuxue: 3, dashouyin: 2 })
+    assert.deepEqual(sample.player.boundSkillFragments, { lanhua_fuxue: 2 })
+    assert.equal(sample.loadouts[0].innerSkillId, 'kurong_chan')
+    assert.equal(sample.loadouts[0].outerSkillId, null)
+    assert.equal(sample.loadouts[0].ultSkillId, 'tonggui_jianfa')
   })
 })

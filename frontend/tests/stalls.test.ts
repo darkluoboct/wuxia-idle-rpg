@@ -105,4 +105,30 @@ describe('子时鬼市蒙面摊位', () => {
     expect(rookie.player.silver).toBe(5_000)
     expect(rookie.stallBoard!.listings).toHaveLength(3)
   })
+
+  it('师门宝库兑换的绑定残页不可上架蒙面摊位，参悟武学时优先消耗绑定残页', async () => {
+    const inv: StallInventory = { herbs: {}, fragments: { huntian_qigong: 7 }, boundFragments: { huntian_qigong: 5 } }
+    const seller = { level: 20, silver: 5_000, openCount: 0, inventory: inv }
+    expect(checkStallOffer(seller, { kind: 'FRAGMENT', goodsId: 'huntian_qigong', qty: 3, unitPrice: 400 }))
+      .toEqual({ error: '《混天气功》残页含师门绑定残页，可上架余量不足 3 份' })
+    expect(checkStallOffer(seller, { kind: 'FRAGMENT', goodsId: 'huntian_qigong', qty: 2, unitPrice: 400 }))
+      .toMatchObject({ qty: 2, unitPrice: 400 })
+
+    const s = newStore('DEMO')
+    s.joinSect('gaibang')
+    s.player.sectContribution = 2000
+    s.player.skillFragments = { huntian_qigong: 18 }
+    s.player.boundSkillFragments = {}
+    s.exchangeSectGood('fragment:huntian_qigong', 5)
+    expect(s.player.skillFragments.huntian_qigong).toBe(23)
+    expect(s.player.boundSkillFragments?.huntian_qigong).toBe(5)
+    expect(s.stallWares.find((w) => w.kind === 'FRAGMENT' && w.id === 'huntian_qigong')?.stock).toBe(18)
+
+    // 参悟满折消耗 20 张残页：优先扣完 5 张师门绑定残页，再扣 15 张可交易残页，剩余 3 张全为可交易
+    s.player.qiExp = 50_000
+    s.upgradeSkillMastery('huntian_qigong', true)
+    expect(s.player.skillFragments.huntian_qigong).toBe(3)
+    expect(s.player.boundSkillFragments?.huntian_qigong ?? 0).toBe(0)
+    expect(s.stallWares.find((w) => w.kind === 'FRAGMENT' && w.id === 'huntian_qigong')?.stock).toBe(3)
+  })
 })

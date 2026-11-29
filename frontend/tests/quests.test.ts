@@ -598,7 +598,20 @@ describe('装备淬炼与鬼市重铸', () => {
     expect(material).toMatchObject({ iron: 10, stones: 10, items: { [item.id]: { stars: 1 } } })
   })
 
-  it('只在嘉兴子时重铸，分别锁定主副词条且旧巡历词条独立加在基础星级上', () => {
+  it('紫/橙多余装备可分解产高阶锻材，红装/唯一真品/门派装仍受保护', () => {
+    const store = newStore('NEW')
+    const purple = ITEMS.snow_hood
+    const orange = ITEMS.wucan_baoyi
+    const red = ITEMS.ruanwei_armor
+    expect(forgeEquipment(store.player, purple, { action: 'salvage', itemId: purple.id }, { presets: [], now: ghostHour }))
+      .toEqual({ action: 'salvage', iron: 8, stones: 4 })
+    expect(forgeEquipment(store.player, orange, { action: 'salvage', itemId: orange.id }, { presets: [], now: ghostHour }))
+      .toEqual({ action: 'salvage', iron: 16, stones: 8 })
+    expect(store.player.equipmentForge).toMatchObject({ iron: 24, stones: 12 })
+    expect(forgeEquipment(store.player, red, { action: 'salvage', itemId: red.id }, { presets: [], now: ghostHour })).toHaveProperty('error')
+  })
+
+  it('嘉兴鬼市全天重铸、子时半价（300/450），非子时原价（600/900）；锁词条与旧词条规则不变', () => {
     const store = newStore('NEW')
     const item = ITEMS.pomiao_caomang_acc
     const { player } = store
@@ -612,18 +625,22 @@ describe('装备淬炼与鬼市重铸', () => {
     player.currentMapId = 'damo_caravan'
     expect(forgeEquipment(player, item, input, options)).toHaveProperty('error')
     player.currentMapId = 'jiaxing_suburb'
-    expect(forgeEquipment(player, item, input, { ...options, now: ghostHour - 1 })).toHaveProperty('error')
-    expect(forgeEquipment(player, item, input, { ...options, now: ghostHour + 2 * 3_600_000 })).toHaveProperty('error')
     expect(forgeEquipment(player, item, { ...input, lock: 'secondary' }, options)).toHaveProperty('error')
     expect(player.silver).toBe(3000)
-    const lockedPrimary = forgeEquipment(player, item, input, options)
-    expect(lockedPrimary).toMatchObject({ affixRoll: 5, silver: 900, secondary: { stat: 'crit', value: 2 } })
+
+    // 非子时（22:59 北京时间）：全天开炉，原价 900 两（锁主词条）
+    const dayReforge = forgeEquipment(player, item, input, { ...options, now: ghostHour - 1 })
+    expect(dayReforge).toMatchObject({ affixRoll: 5, silver: 900, secondary: { stat: 'crit', value: 2 } })
     expect(equipmentItem(item.id, player)).toMatchObject({ attributeBonus: { luck: 5 }, patrolSilverBonus: 10 })
-    const lockedSecondary = forgeEquipment(player, item, { ...input, lock: 'secondary' }, { ...options, now: ghostHour + 3_600_000 })
-    expect(lockedSecondary).toMatchObject({ affixRoll: 1, silver: 900, secondary: { stat: 'crit', value: 2 } })
-    expect(player.silver).toBe(1200)
-    expect(settle).toHaveBeenCalledTimes(2)
+
+    // 子时（23:00~00:59 北京时间）：半价 450 两（锁副词条）与 300 两（不锁）
+    const midnightLocked = forgeEquipment(player, item, { ...input, lock: 'secondary' }, { ...options, now: ghostHour + 3_600_000 })
+    expect(midnightLocked).toMatchObject({ affixRoll: 1, silver: 450, secondary: { stat: 'crit', value: 2 } })
     expect(equipmentItem(item.id, player)).toMatchObject({ patrolSilverBonus: 6, battleEffects: [{ kind: 'STAT_BONUS', stats: { crit: 2 } }] })
+    const midnightOpen = forgeEquipment(player, item, { action: 'reforge', itemId: item.id }, { ...options, now: ghostHour, settle: vi.fn() })
+    expect(midnightOpen).toMatchObject({ silver: 300 })
+    expect(player.silver).toBe(3000 - 900 - 450 - 300)
+    expect(settle).toHaveBeenCalledTimes(2)
   })
 })
 

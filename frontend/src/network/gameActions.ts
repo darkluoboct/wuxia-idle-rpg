@@ -23,6 +23,7 @@ import type {
   LibraryResult,
   LoadoutPresetDTO,
   MapMoveResult,
+  RedFragmentRedeemResult,
   ReunionResult,
   SectContestAction,
   MailAttachments,
@@ -36,6 +37,7 @@ import type {
   StoryChallengeResult,
   StorySnakeChoice,
   StorySnakeChoiceResult,
+  TokenExchangeResult,
   TrialChallengeResult,
   TrialPatrolStatusDTO,
   TrialReplayResult,
@@ -93,6 +95,8 @@ interface Actions {
   innGift: [{ companionId: string; favorite: boolean }, InnGiftResult]
   gacha: [{ count: 1 | 10 }, GachaResult]
   awaken: [{ companionId: string }, AwakenResult]
+  exchangeTokens: [{ companionId?: string } | undefined, TokenExchangeResult]
+  redeemRedFragment: [{ skillId: string; count: number }, RedFragmentRedeemResult]
   feast: [{ dishId: string }, FeastResult]
   ftueClaim: [undefined, FtueClaimResult]
   featureSeen: [{ featureId: FeatureId }, { featureId: FeatureId }]
@@ -156,6 +160,8 @@ const requests: { [K in keyof Actions]: (input: Actions[K][0]) => Request | unde
   innGift: (body) => ['POST', '/market/inn/gift', body],
   gacha: (body) => ['POST', '/market/gacha', body],
   awaken: (body) => ['POST', '/companions/awaken', body],
+  exchangeTokens: (body) => ['POST', '/companions/exchange-tokens', body ?? {}],
+  redeemRedFragment: (body) => ['POST', '/market/redeem-red-fragment', body],
   feast: (body) => ['POST', '/market/feast', body],
   ftueClaim: () => ['POST', '/ftue/claim'],
   featureSeen: (body) => ['POST', '/features/seen', body],
@@ -184,7 +190,7 @@ const requests: { [K in keyof Actions]: (input: Actions[K][0]) => Request | unde
 /** 随剧情开放的玩法：未开放时不发请求（服务端同样拦截，见 shared/features.ts） */
 const ACTION_FEATURES: Partial<Record<keyof Actions, FeatureId>> = {
   patrol: 'TRIAL', trial: 'TRIAL', replay: 'TRIAL', redeem: 'TRIAL', openCache: 'TRIAL',
-  innGift: 'INN', awaken: 'INN',
+  innGift: 'INN', awaken: 'INN', exchangeTokens: 'INN',
   forage: 'MAPS', refine: 'MAPS', extract: 'MAPS', move: 'MAPS', coCultivate: 'MAPS',
   dailyClaim: 'DAILY',
   gacha: 'GACHA', reunion: 'GACHA',

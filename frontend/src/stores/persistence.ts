@@ -4,6 +4,9 @@
  * - 正式环境应由服务端保存进度；届时关闭本地存档即可，store 的 snapshot / applySave 可直接复用为上传 / 下发格式。
  * - 读写失败（隐私模式、配额已满、数据损坏）一律静默降级，不影响游戏运行。
  */
+import type { LoadoutPresetDTO, PlayerDTO } from '@/network/protocol'
+import { migratePlayerSkills } from '../../../shared/gameData.ts'
+
 export const LOCAL_SAVE_ENABLED = import.meta.env.VITE_LOCAL_SAVE !== 'false'
 
 const SAVE_KEY = 'wuxia_idle_save'
@@ -30,7 +33,16 @@ export function readSave<T>(): SaveEnvelope<T> | null {
     const raw = storage()?.getItem(SAVE_KEY)
     if (!raw) return null
     const env = JSON.parse(raw) as SaveEnvelope<T>
-    return env && env.version === SAVE_VERSION && env.data ? env : null
+    if (!env || env.version !== SAVE_VERSION || !env.data) return null
+    if (typeof env.data === 'object') {
+      const save = env.data as {
+        player?: Pick<PlayerDTO, 'skillFragments' | 'boundSkillFragments'>
+        learnedSkills?: Record<string, number>
+        presets?: LoadoutPresetDTO[] | Record<number, LoadoutPresetDTO>
+      }
+      migratePlayerSkills({ player: save.player, learnedSkills: save.learnedSkills, loadouts: save.presets })
+    }
+    return env
   } catch {
     return null
   }

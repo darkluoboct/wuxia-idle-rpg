@@ -7,7 +7,7 @@ import { creditBattleEffectLoot, spendBattleMedicines } from '../../shared/battl
 import { battleEnvironmentAt, EQUIP_SLOT_META, shichenIdxFromDate, STANCE_META } from '../../shared/combatMeta.ts'
 import { extractFurnaceResidue, FORAGE_QI_COST, gatherHerbs, pillDoubleRate, pillSuccessRate } from '../../shared/alchemy.ts'
 import { forgeEquipment, forgeMaterials } from '../../shared/equipmentForge.ts'
-import { activeJianghuTitle, activeSetBonuses, canEquipCompanionItem, companionView, COMPANIONS, COOP_RAIDS, GHOST_MARKET_LISTINGS, hiddenWeaponCapacity, INN_GIFT_COST, INN_TEA_COST, ITEMS, JIANGHU_TITLES, marketListingPrice, MEDICINES, meetsItemStatRequirement, ONLINE_MAPS, PILL_RECIPES, REALMS, SECTS, SKILLS, totalCompanionSetBonuses, trialRewardItems, unlockedHiddenWeapons } from '../../shared/gameData.ts'
+import { activeJianghuTitle, activeSetBonuses, canEquipCompanionItem, companionView, COMPANIONS, COOP_RAIDS, GHOST_MARKET_LISTINGS, hiddenWeaponCapacity, INN_GIFT_COST, INN_TEA_COST, isCanonicalSkillId, ITEMS, JIANGHU_TITLES, marketListingPrice, MEDICINES, meetsItemStatRequirement, migratePlayerSkills, migrateSkillRecord, normalizeSkillId, ONLINE_MAPS, PILL_RECIPES, REALMS, SECTS, SKILLS, totalCompanionSetBonuses, trialRewardItems, unlockedHiddenWeapons } from '../../shared/gameData.ts'
 import {
   advancePatrol, announceChapterOneTitle, CHAPTER_ONE_FINAL_STAGE, collectTrialDrop, equippedGearSkill, hasTrialPart, patrolBattleCount, patrolEncounterCount, patrolEncounterRate, recruitTrialCompanions, rollPatrolDrops, rollTrialDrop,
   IDLE_CAP_MS, switchPatrolStage, TRIAL_PATROL_HOURS, TRIAL_REPLAY_HOURS, TRIAL_STAGES, trialBossMp, trialFirstClearKarma, trialFirstClearQi, trialRewardHp, trialItemOf, trialPartId, trialPuzzleOutcome,
@@ -19,7 +19,7 @@ import { GAIBANG_DEBATE, GAIBANG_FINAL_DISHES, gaibangDishFlag, gaibangDishPrepa
 import { BETRAYAL_BOUNTY, grantJiangnanGraduationGift, SECT_CHIEF_SALUTE_QI, SECT_CONTEST_MIN_RANK, SECT_SALUTE_QI, sectContestEndsAt, sectContestWeek, sectContributionGain, sectExamBlockReason, sectPromotion, sectPromotionRewards, sectSkillRewardIds, simulateSectTrial } from '../../shared/sectProgress.ts'
 import { eligibleWandererEquipment, gaibangBeggingSilver, sectEquipmentRewardIds, WANDERER_EQUIPMENT } from '../../shared/sectEquipment.ts'
 import { accrueSectChores, accrueWandererNotes, drawSectChores, drawWandererNotes, resetSectChores, resetWandererNotes } from '../../shared/sectDaily.ts'
-import { buySectGood } from '../../shared/sectExchange.ts'
+import { buySectGood, spendSkillFragments } from '../../shared/sectExchange.ts'
 import { getSkillMasteryCap, MAX_SKILL_MASTERY, QUSAN_CACHE_KEY, searchQusanCache, skillFragmentDiscount, skillPowerAtMastery, skillUpgradeCost } from '../../shared/skillMastery.ts'
 import { effectiveMartialStats, hasMartialFreedom } from '../../shared/martialSchools.ts'
 import { addAdventureObjective, adventureById, adventureEncounter, affinityCapFor, onlineStoryChapter, ONLINE_STORY_PROGRESS_VERSION, restoreOnlineStoryProgress, STAT_LABEL, storyFirstClearReward, storyProgressFlags, type AdventureBattle, type Reward, type StatKey } from '../../shared/storyData.ts'
@@ -27,7 +27,7 @@ import { canChooseStorySnake, STORY_SNAKE_ADVENTURE, storyEncounter } from '../.
 import { storyGateBlock, storyGateText, trialGateBlock, trialGateText } from '../../shared/stageScripts.ts'
 import { QUANZHEN_LIBRARY } from '../../shared/quanzhen.ts'
 import { claimDailyIngot, claimMilestoneIngots, huashanIngot, INGOT, markDailyTask, patrolCacheIngot, resolvedAdventures, type DailyTaskId } from '../../shared/economy.ts'
-import { awakenCompanion, blankCompanionState, pullGacha, REUNION_TICKET_COST } from '../../shared/gacha.ts'
+import { awakenCompanion, blankCompanionState, exchangeOverflowTokens, pullGacha, redeemRedFragmentVoucher, REUNION_TICKET_COST } from '../../shared/gacha.ts'
 import { cookFeastDish, feastActive, gatherFeastIngredient } from '../../shared/feast.ts'
 import { ARENA_SCENE, artifactChallengeBlock, artifactState, DAGOU_STAFF, defendedArenas, honorArtifactHolder, simulateElderDuel, spendArtifactAttempt, surrenderArtifact } from '../../shared/artifacts.ts'
 import { buySystemStall, checkStallOffer, moveStallGoods, STALL, stallDay, stallInventory, stallMask, stallTax, SYSTEM_STALL_SELLER, systemStalls, systemStallsBought, type StallGoodsKind } from '../../shared/stalls.ts'
@@ -44,7 +44,7 @@ import { defenseMirror as freezeMirror, mirrorFighter, RAID_LEND, raidLendQi, ty
 import { gainReunionClues, newReunion, reunionCluesToday, reunionEncounter, reunionWaitTime, REUNION_INQUIRE_COST, REUNION_QUESTS, REUNION_WAIT_HOURS, type ClueSource, type ReunionQuestConfig } from '../../shared/reunion.ts'
 import type {
   ArtifactBoardDTO, ArtifactResult, AuctionBoardDTO, AuctionLotDTO, AuctionResult, AwakenResult, BattleReportDTO, BountyBoardDTO, BountyEntryDTO, ChapterOneStatueDTO, CoCultivationDTO, CoCultivationInviteDTO, CompanionState, CompanionWear, CultivationResult, DuelInviteDTO, FeastResult, ForgeInput, ForgeResult, FtueClaimResult, GachaResult, GameAction, HuashanBoardDTO, HuashanEntryDTO, HuashanResult, IdleGain, InnGiftResult, LibraryResult, LibraryStatusDTO, LoadoutPresetDTO, MapMoveResult, PersonalEquipSlot, PlayerDTO, PlayerSnapshot, StallBoardDTO, StallListingDTO, StallResult,
-  MirrorRankEntryDTO, ReunionResult, RichSegment, SectChiefDTO, SectContestBoardDTO, SectContestResult, SectResult, SkillSlotType, SkillUpgradeResult, StoryAdventureResult, StoryChallengeResult, StorySnakeChoiceResult, TrialChallengeResult, TrialDropDTO, TrialPatrolStatusDTO, TrialReplayResult,
+  MirrorRankEntryDTO, RedFragmentRedeemResult, ReunionResult, RichSegment, SectChiefDTO, SectContestBoardDTO, SectContestResult, SectResult, SkillSlotType, SkillUpgradeResult, StoryAdventureResult, StoryChallengeResult, StorySnakeChoiceResult, TokenExchangeResult, TrialChallengeResult, TrialDropDTO, TrialPatrolStatusDTO, TrialReplayResult,
   AnnouncementDTO, AwayReportDTO, MailAttachments, MailDTO, RoomNoticesDTO, ShopGoodsDTO, ShopLimitKind, RaidId, RaidMirrorBoardDTO, RoomPlayerDTO, WsServerEvent, XiangyangAwardDTO, XiangyangBoardDTO, XiangyangGateDTO, XiangyangGateId, XiangyangResult,
 } from '../../shared/protocol.ts'
 import { requireSession, verifyPassword } from './auth.ts'
@@ -128,6 +128,8 @@ type Character = Omit<PlayerSnapshot, 'serverTime' | 'derivedStats' | 'idlePrevi
   /** 本次操作改了存档里不随返回值体现的部分（每日江湖事等） */
   dirty?: boolean
   loadoutsDirty?: boolean
+  /** 水合时发现并合并的历史双胞胎旧武学 ID，待下次写事务清库落盘 */
+  legacySkillIdsMigrated?: string[]
   ingotLog?: { delta: number; reason: string; ref?: string }[]
   /** 本次操作提交后要向全服在线侠客推送的消息 */
   broadcasts?: WsServerEvent[]
@@ -217,15 +219,24 @@ async function hydrateCharacter(client: PoolClient, row: CharacterRow): Promise<
     [row.id, row.co_cultivation_id],
   )
   recruitTrialCompanions(details.companionAffinity, row.profile.trial?.rewardedStageIds ?? [])
+  const restored = restorePlayer(row, equipmentAffixes, chapterOneChampion)
+  const migrated = migratePlayerSkills({
+    player: restored.player,
+    learnedSkills: details.learnedSkills,
+    loadouts: details.loadouts,
+  })
   return {
     ...details,
-    ...restorePlayer(row, equipmentAffixes, chapterOneChampion),
+    ...restored,
     qiRemainder: row.qi_remainder,
     silverRemainder: row.silver_remainder,
     revision: row.revision,
     shaoshiClears: row.shaoshi_clears,
     chongyangClears: row.chongyang_clears,
     juxianClears: row.juxian_clears,
+    ...(migrated.changed ? { dirty: true } : {}),
+    ...(migrated.loadoutsChanged ? { loadoutsDirty: true } : {}),
+    ...(migrated.learnedMigrated.length ? { legacySkillIdsMigrated: migrated.learnedMigrated } : {}),
   }
 }
 
@@ -801,6 +812,19 @@ async function flushIngots(client: PoolClient, character: Character, now: number
 async function saveCharacter(client: PoolClient, character: Character, now: number) {
   const { player } = character
   await flushIngots(client, character, now)
+  if (character.legacySkillIdsMigrated?.length) {
+    const oldIds = character.legacySkillIdsMigrated
+    const canonicalIds = [...new Set(oldIds.map(normalizeSkillId))]
+    await client.query('DELETE FROM player_skills WHERE player_id = $1 AND skill_id = ANY($2::text[])', [player.id, oldIds])
+    for (const id of canonicalIds) {
+      const mastery = character.learnedSkills[id]
+      if (mastery && mastery > 0) {
+        await client.query(`INSERT INTO player_skills VALUES ($1, $2, $3)
+          ON CONFLICT (player_id, skill_id) DO UPDATE SET mastery = GREATEST(player_skills.mastery, EXCLUDED.mastery)`, [player.id, id, mastery])
+      }
+    }
+    character.legacySkillIdsMigrated = undefined
+  }
   if (character.loadoutsDirty) {
     for (const preset of character.loadouts) {
       await client.query('UPDATE player_loadouts SET preset = $3 WHERE player_id = $1 AND preset_idx = $2', [player.id, preset.presetIdx, preset])
@@ -911,10 +935,12 @@ function checkedLoadout(character: Character, idx: LoadoutPresetDTO['presetIdx']
 
   function skill(value: unknown, slot: SkillSlotType) {
     if (value === null) return null
-    if (typeof value !== 'string' || !character.learnedSkills[value] || SKILLS[value]?.slot !== slot) {
+    if (typeof value !== 'string') throw invalid('请在对应栏位选一门已学武功')
+    const id = normalizeSkillId(value)
+    if (!isCanonicalSkillId(id) || !character.learnedSkills[id] || SKILLS[id]?.slot !== slot) {
       throw invalid('请在对应栏位选一门已学武功')
     }
-    return value
+    return id
   }
 
   function companion(value: unknown) {
@@ -1923,10 +1949,11 @@ export function registerGame(app: FastifyInstance, rooms: ReturnType<typeof regi
     return { result, changed: true }
   }))
 
-  async function grantSkill(client: PoolClient, character: Character, id: string) {
-    const skill = SKILLS[id]
+  async function grantSkill(client: PoolClient, character: Character, rawId: string) {
+    const id = normalizeSkillId(rawId)
+    const skill = isCanonicalSkillId(id) ? SKILLS[id] : undefined
     if (!skill || character.learnedSkills[id]) return
-    await client.query('INSERT INTO player_skills VALUES ($1, $2, 1)', [character.player.id, id])
+    await client.query('INSERT INTO player_skills VALUES ($1, $2, 1) ON CONFLICT DO NOTHING', [character.player.id, id])
     character.learnedSkills[id] = 1
     learnedSkill(character, id)
     return { id, name: skill.name, tier: skill.tier }
@@ -2567,6 +2594,25 @@ export function registerGame(app: FastifyInstance, rooms: ReturnType<typeof regi
     const result = awakenCompanion(companionId, character.companionAffinity[companionId])
     if ('error' in result) throw new GameError(409, 'AWAKEN_UNAVAILABLE', result.error)
     await saveCompanion(client, character, companionId)
+    return { result, changed: true }
+  }))
+
+  app.post('/api/v1/companions/exchange-tokens', (request) => respond<TokenExchangeResult>(request, async (character, _now, client) => {
+    requireFeature(character.player, 'INN')
+    const { companionId } = objectBody(request.body)
+    if (companionId !== undefined && (typeof companionId !== 'string' || !Object.hasOwn(COMPANIONS, companionId))) {
+      throw new GameError(400, 'INVALID_COMPANION', '请选择一位伙伴')
+    }
+    const result = exchangeOverflowTokens(character.player, character.companionAffinity, companionId)
+    if ('error' in result) throw new GameError(409, 'TOKEN_EXCHANGE_UNAVAILABLE', result.error)
+    for (const id of result.companions) await saveCompanion(client, character, id)
+    return { result, changed: true }
+  }))
+
+  app.post('/api/v1/market/redeem-red-fragment', (request) => respond<RedFragmentRedeemResult>(request, async (character) => {
+    const { skillId, count } = objectBody(request.body)
+    const result = redeemRedFragmentVoucher(character.player, skillId, count)
+    if ('error' in result) throw new GameError(409, 'RED_FRAGMENT_REDEEM_UNAVAILABLE', result.error)
     return { result, changed: true }
   }))
 
@@ -3458,8 +3504,9 @@ export function registerGame(app: FastifyInstance, rooms: ReturnType<typeof regi
   }))
 
   app.post('/api/v1/skill/upgrade', (request) => respond<SkillUpgradeResult>(request, async (character, now, client) => {
-    const { skillId, expectedMastery, useFragments = false } = objectBody(request.body)
-    if (typeof skillId !== 'string' || !Object.hasOwn(SKILLS, skillId) || !Number.isInteger(expectedMastery) || typeof useFragments !== 'boolean') {
+    const { skillId: rawSkillId, expectedMastery, useFragments = false } = objectBody(request.body)
+    const skillId = typeof rawSkillId === 'string' ? normalizeSkillId(rawSkillId) : ''
+    if (!skillId || !isCanonicalSkillId(skillId) || !Number.isInteger(expectedMastery) || typeof useFragments !== 'boolean') {
       throw new GameError(400, 'INVALID_SKILL_UPGRADE', '请选择一门武功升重')
     }
     const mastery = character.learnedSkills[skillId]
@@ -3483,10 +3530,11 @@ export function registerGame(app: FastifyInstance, rooms: ReturnType<typeof regi
     const oldRate = cultivationRates(player, loadout, idleBonus, character.learnedSkills)
     const newRate = cultivationRates(player, loadout, idleBonus, { ...character.learnedSkills, [skillId]: nextMastery })
     if (oldRate.qi !== newRate.qi || oldRate.silverBasis !== newRate.silverBasis) settle(character, now)
-    await client.query('UPDATE player_skills SET mastery = $3 WHERE player_id = $1 AND skill_id = $2', [player.id, skillId, nextMastery])
+    await client.query(`INSERT INTO player_skills VALUES ($1, $2, $3)
+      ON CONFLICT (player_id, skill_id) DO UPDATE SET mastery = EXCLUDED.mastery`, [player.id, skillId, nextMastery])
     character.learnedSkills[skillId] = nextMastery
     player.qiExp -= spentQi
-    if (spentFragments) player.skillFragments![skillId] -= spentFragments
+    if (spentFragments) spendSkillFragments(player, skillId, spentFragments)
     player.stats.str += 1
     const freedom = hasMartialFreedom(loadout)
     const power = skill.slot === 'OUTER' || skill.slot === 'ULT'
@@ -3500,7 +3548,9 @@ export function registerGame(app: FastifyInstance, rooms: ReturnType<typeof regi
     if (!character.ownedItemIds.includes(QUSAN_CACHE_KEY)) throw new GameError(409, 'QUSAN_KEY_REQUIRED', '还没有曲三酒馆暗格钥')
     const result = searchQusanCache(character.player, activeLoadout(character), now)
     if ('error' in result) throw new GameError(409, 'QUSAN_CACHE_UNAVAILABLE', result.error)
-    return { result, changed: true }
+    migrateSkillRecord(character.player.skillFragments, 'sum')
+    const skillId = normalizeSkillId(result.skillId)
+    return { result: { skillId, count: character.player.skillFragments?.[skillId] ?? result.count }, changed: true }
   }))
 
   app.post<{ Params: { chapterId: string } }>('/api/v1/story/:chapterId/adventure', (request) => respond<StorySnakeChoiceResult>(request, async (character, now, client) => {

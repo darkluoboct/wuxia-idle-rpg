@@ -94,15 +94,31 @@ const FRAGMENT_PRICE: Record<TierColor, number> = { green: 10, blue: 20, purple:
 const FRAGMENT_WEEKLY = 10
 export const fragmentGoodId = (skillId: string) => `fragment:${skillId}`
 
-/** 已学会的本门传承武学，每门一份残页货 */
+/** 已学会的本门传承武学，每门一份残页货（师门绑定，不可上架蒙面摊位） */
 export function sectFragmentGoods(sect: SectConfig, learnedSkills: Readonly<Record<string, number>>): SectGood[] {
   return [...new Set(sect.signatureSkills.flat())].filter((id) => SKILLS[id] && learnedSkills[id]).map((id) => {
     const { name, tier } = SKILLS[id]
     return {
-      id: fragmentGoodId(id), name: `《${name}》残页`, tier, desc: '参悟这门武学时，可用残页抵扣真气。',
+      id: fragmentGoodId(id), name: `《${name}》残页`, tier, desc: '参悟这门武学时可用残页抵扣真气（师门绑定，不可上架鬼市摊位）。',
       price: FRAGMENT_PRICE[tier], weeklyLimit: FRAGMENT_WEEKLY, minRank: 1, grant: { kind: 'FRAGMENT', id },
     }
   })
+}
+
+/** 参悟武学消耗残页：优先扣除师门绑定残页，再扣可交易残页 */
+export function spendSkillFragments(
+  player: Pick<PlayerDTO, 'skillFragments' | 'boundSkillFragments'>, skillId: string, count: number,
+) {
+  if (count <= 0) return
+  const fragments = player.skillFragments
+  if (!fragments) return
+  const remaining = Math.max(0, (fragments[skillId] ?? 0) - count)
+  fragments[skillId] = remaining
+  const bound = player.boundSkillFragments
+  if (!bound || !(bound[skillId] > 0)) return
+  const nextBound = Math.min(remaining, Math.max(0, bound[skillId] - count))
+  if (nextBound > 0) bound[skillId] = nextBound
+  else delete bound[skillId]
 }
 
 export function sectGoods(sect: SectConfig, learnedSkills: Readonly<Record<string, number>>) {
@@ -156,6 +172,10 @@ export function buySectGood(
   else {
     const bag = grant.kind === 'PILL' ? stock.pills : grant.kind === 'MEDICINE' ? stock.medicines : grant.kind === 'HERB' ? stock.herbs : stock.fragments
     bag[grant.id] = (bag[grant.id] ?? 0) + count
+    if (grant.kind === 'FRAGMENT') {
+      const bound = player.boundSkillFragments ??= {}
+      bound[grant.id] = (bound[grant.id] ?? 0) + count
+    }
   }
   return { good, count, price }
 }

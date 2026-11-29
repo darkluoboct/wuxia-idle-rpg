@@ -14,6 +14,7 @@ import {
   SYSTEM_STALL_SELLER,
   systemStalls,
   systemStallsBought,
+  tradableFragmentStock,
   type StallGoods,
   type StallGoodsKind,
   type StallInventory,
@@ -35,18 +36,25 @@ export function useStalls({ actions }: { actions: GameActions }) {
 
   const stallBoard = shallowRef<StallBoardDTO | null>(null)
   const localStalls = ref<LocalStall[]>([])
-  /** 草药与残页在本地和联机都从这两处读写 */
-  const inventory = (): StallInventory => ({ herbs: herbInventory.value, fragments: player.value.skillFragments ??= {} })
+  /** 草药与残页在本地和联机都从这两处读写；师门绑定残页不计入可摆摊库存 */
+  const inventory = (): StallInventory => ({
+    herbs: herbInventory.value,
+    fragments: player.value.skillFragments ??= {},
+    boundFragments: player.value.boundSkillFragments,
+  })
   const nameOf = (kind: StallGoodsKind, goodsId: string) => stallGoods(kind, goodsId)?.name ?? goodsId
 
-  /** 背包里能摆出来卖的东西 */
+  /** 背包里能摆出来卖的东西（已剔除师门绑定残页） */
   const stallWares = computed(() => {
     const wares: (StallGoods & { stock: number })[] = []
-    for (const [kind, goods] of [['HERB', herbInventory.value], ['FRAGMENT', player.value.skillFragments ?? {}]] as const) {
-      for (const [id, stock] of Object.entries(goods)) {
-        const entry = stallGoods(kind, id)
-        if (entry && stock > 0) wares.push({ ...entry, stock })
-      }
+    for (const [id, stock] of Object.entries(herbInventory.value)) {
+      const entry = stallGoods('HERB', id)
+      if (entry && stock > 0) wares.push({ ...entry, stock })
+    }
+    for (const id of Object.keys(player.value.skillFragments ?? {})) {
+      const entry = stallGoods('FRAGMENT', id)
+      const stock = tradableFragmentStock(player.value.skillFragments, player.value.boundSkillFragments, id)
+      if (entry && stock > 0) wares.push({ ...entry, stock })
     }
     return wares
   })

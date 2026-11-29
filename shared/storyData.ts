@@ -186,7 +186,7 @@ export const STORY_CHAPTERS: StoryNodeConfig[] = [
     bossCombat: TANCHUDUAN_COMBAT,
     mechanicTip: '谭处端以全真吐纳功回内，攒满怒气后使同归剑法。可用奇门抢攻，或封穴阻断吐纳。',
     intro: '马钰、丘处机赶至终南山。丘处机命谭处端当场检验你的吐纳功夫：“既要听老道讲十八年前牛家村的旧事，先让贫道看看你的底子。”',
-    rewardQi: 4800, rewardSilver: 1500, dropSkillIds: ['tonggui_jian'],
+    rewardQi: 4800, rewardSilver: 1500, dropSkillIds: ['lvshuang_pobing'],
     firstClear: {
       tag: '牛家旧案', tone: 'purple', flags: ['niujiacun_truth'], qiExp: 1500,
       affinity: { mayu: 120, tanchuduan: 120, qiuchuji: 20, wangchuyi: 20 },

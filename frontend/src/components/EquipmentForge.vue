@@ -6,7 +6,7 @@ import WorkbenchDialog from './WorkbenchDialog.vue'
 import ItemIcon from './ItemIcon.vue'
 import { useGameStore } from '@/stores/gameStore'
 import { formatBattleStatBonuses } from '../../../shared/combatMeta.ts'
-import { forgeBlockReason, forgeMaterialLabel, isForgeable, reforgeCost, salvageYield, temperCost, temperedItem } from '../../../shared/equipmentForge.ts'
+import { forgeBlockReason, forgeMaterialLabel, isForgeable, isReforgeHalfPrice, reforgeCost, salvageYield, temperCost, temperedItem } from '../../../shared/equipmentForge.ts'
 import type { ForgeInput } from '../../../shared/protocol.ts'
 import { trialAffixLabel } from '../../../shared/trialStages.ts'
 
@@ -32,6 +32,8 @@ const input = computed<ForgeInput>(() => props.reforge
 const block = computed(() => selected.value && forgeBlockReason(store.player, selected.value, input.value, store.worldTime))
 const salvageBlock = computed(() => selected.value && forgeBlockReason(store.player, selected.value,
   { action: 'salvage', itemId: selected.value.id }, store.worldTime, Object.values(store.presets)))
+const halfPrice = computed(() => isReforgeHalfPrice(store.worldTime))
+const currentReforgeCost = computed(() => reforgeCost(!!lock.value, store.worldTime))
 
 const query = ref('')
 const matchingGear = computed(() => available.value.filter((item) => (item.name + EQUIP_SLOT_META[item.slot].label).includes(query.value.trim())))
@@ -44,9 +46,12 @@ function salvage() {
   const item = selected.value
   const materials = dismantled.value
   if (!item || !materials || salvageBlock.value) return
+  const highTierNote = item.tier === 'purple' || item.tier === 'orange'
+    ? `此件为${TIER_META[item.tier].label}装备，分解后不可找回。`
+    : ''
   store.askConfirm({
     title: `分解${item.name}`,
-    body: `分解后将失去这件装备并获得${forgeMaterialLabel(materials.iron, materials.stones)}。`,
+    body: `${highTierNote}分解后将失去这件装备并获得${forgeMaterialLabel(materials.iron, materials.stones)}。`,
     confirmText: '确认分解', tone: 'danger',
     onConfirm: () => store.changeEquipmentForge({ action: 'salvage', itemId: item.id }),
   })
@@ -55,14 +60,17 @@ function salvage() {
 
 <template>
   <section class="well space-y-2 p-3" :aria-label="reforge ? '鬼市铁匠炉' : '装备淬炼'">
-    <h3 class="sec-title">{{ reforge ? '鬼市铁匠炉' : '装备淬炼' }}</h3>
-    <p v-if="reforge" class="hint">嘉兴南湖 · 北京时间 23:00–00:59。重铸会随机替换未锁定的词条。</p>
+    <h3 class="sec-title flex flex-wrap items-center gap-2">
+      <span>{{ reforge ? '鬼市铁匠炉' : '装备淬炼' }}</span>
+      <span v-if="reforge && halfPrice" class="chip chip-gold">子时半价中</span>
+    </h3>
+    <p v-if="reforge" class="hint">嘉兴南湖 · 全天开炉，子时（北京时间 23:00–00:59）半价。重铸会随机替换未锁定的词条。</p>
     <template v-else>
       <p class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-gold">
         <span class="flex items-center gap-1.5"><ItemIcon item-id="forge-iron" />百炼玄铁 {{ forge?.iron ?? 0 }}</span>
         <span class="flex items-center gap-1.5"><ItemIcon item-id="forge-stone" />淬火石 {{ forge?.stones ?? 0 }}</span>
       </p>
-      <p class="hint">每次巡历遭遇各得 1 份材料，分解闲置的凡品、良品装备也可获得。每星提升 10% 基础属性。</p>
+      <p class="hint">每次巡历遭遇各得 1 份材料，分解闲置的凡品、良品、上品、绝品装备也可获得对应阶位锻材。每星提升 10% 基础属性。</p>
     </template>
     <WorkbenchDialog v-if="reforge" title="选择重铸装备" :label="selected ? '选装 · ' + selected.name : '选择重铸装备'" wide v-slot="{ close }">
       <input v-model="query" class="field w-full" type="search" aria-label="搜索装备名称或部位" placeholder="搜索装备名称或部位" />
@@ -106,7 +114,7 @@ function salvage() {
       <p v-if="block" class="hint text-cinnabar">{{ block }}</p>
       <div class="flex flex-wrap gap-2">
         <button class="btn btn-sm btn-gold" :disabled="!!block || store.onlineActionBusy" @click="forgeSelected">
-          {{ reforge ? `重铸 · ${reforgeCost(!!lock)} 两纹银` : '淬炼升星' }}
+          {{ reforge ? `重铸 · ${currentReforgeCost} 两纹银${halfPrice ? '（子时半价）' : ''}` : '淬炼升星' }}
         </button>
         <button v-if="!reforge && dismantled" class="btn btn-sm" :disabled="!!salvageBlock || store.onlineActionBusy" @click="salvage">
           分解 · {{ forgeMaterialLabel(dismantled.iron, dismantled.stones) }}

@@ -1077,7 +1077,7 @@ const STAGE_SEEDS: StageSeed[] = [
     id: 4, title: '醉仙楼头 · 盲侠柯镇恶', boss: ['飞天蝙蝠·柯镇恶', '江南七怪之首', 'assassin'], hpPercent: 420, atkPercent: 500, stance: 'FIERCE',
     combat: { alignment: 'RIGHTEOUS', weapon: { form: 'STAFF', tier: 'purple' }, openingRage: 65,
       rageMove: { ...KE_POISON_DART, lightHitPenalty: 50 } },
-    setId: 'jiangnan_qiguai', firstClearParts: ['BELT'], tip: '柯镇恶平时近身使杖，攒怒后掷出毒菱。轻功可扰乱其听声辨位。',
+    setId: 'jiangnan_qiguai', firstClearParts: ['BELT'], clearSkillId: 'fumo_zhang', tip: '柯镇恶平时近身使杖，攒怒后掷出毒菱。轻功可扰乱其听声辨位。获胜可习得柯家伏魔杖法。',
   },
   {
     id: 5, title: '塞外瀚海 · 蒙古骑射手', boss: ['哲别麾下·帖木儿', '大漠神射斥候', 'assassin'], hpPercent: 800, atkPercent: 480, stance: 'AGILE',
@@ -1094,8 +1094,8 @@ const STAGE_SEEDS: StageSeed[] = [
     id: 7, title: '荒山绝杀 · 铜尸陈玄风', boss: ['铜尸·陈玄风', '黑风双煞', 'assassin'], hpPercent: 1100, atkPercent: 450, stance: 'FIERCE',
     combat: { alignment: 'HERETIC', karma: -50, def: 140, openingShield: 240,
       weakSpot: { round: 5, name: '肚脐罩门', weaponId: 'xuantie_dagger', openingAttackPercent: 120, exposedAttackPercent: 150 } },
-    setId: 'henglian_tongjia', firstClearParts: ['WEAPON', 'ARMOR'],
-    tip: '白骨爪可加快破盾。陈玄风前四回合猛攻，第五回合露出罩门，护体防御暂时归零。',
+    setId: 'henglian_tongjia', firstClearParts: ['WEAPON', 'ARMOR'], clearSkillId: 'jiuyin_cuixin_jue',
+    tip: '白骨爪可加快破盾。陈玄风前四回合猛攻，第五回合露出罩门，护体防御暂时归零。获胜可习得九阴·摧心诀。',
     replayPartIds: ['henglian_tongjia_weapon', 'henglian_tongjia_armor'],
   },
   {
@@ -1121,7 +1121,7 @@ const STAGE_SEEDS: StageSeed[] = [
     id: 13, title: '王府突围 · 参仙老怪梁子翁', boss: ['长白参仙·梁子翁', '长白山武学名宿', 'zhoubotong'], hpPercent: 500, atkPercent: 280, stance: 'AGILE',
     combat: LIANG_ZIWENG_COMBAT,
     guards: [{ ...LIANG_SNAKE_GUARD, hpPercent: 42, atkPercent: 50 }],
-    setId: 'changbai_canxian', firstClearParts: ['WEAPON', 'HEAD'], tip: '药蛇会从旁叠毒。先击败药蛇会让梁子翁攻击提高 50%，但护体防御归零。',
+    setId: 'changbai_canxian', firstClearParts: ['WEAPON', 'HEAD'], clearSkillId: 'baimang_bian', tip: '药蛇会从旁叠毒。先击败药蛇会让梁子翁攻击提高 50%，但护体防御归零。获胜可习得九阴·白蟒鞭法。',
     replayPartIds: ['changbai_canxian_weapon', 'changbai_canxian_head'],
   },
   {
@@ -1143,7 +1143,7 @@ const STAGE_SEEDS: StageSeed[] = [
     id: 18, title: '东海巨舶 · 桃花哑仆舵手', environment: { water: true }, boss: ['桃花哑仆领班·铜首', '黄药师座下哑仆', 'monk'], stance: 'FIERCE', hpPercent: 470, atkPercent: 500,
     combat: { def: 180, speed: 65, strikeWeakness: { name: '绕后破防', matches: [{ stance: 'AGILE' }], breakDefense: true },
       statusPulse: { every: 2, lastRound: 2, name: '巨锚震浪', rule: { status: 'FALL_IN_WATER', rounds: 1, nextRound: true }, waterOnly: true } },
-    setId: 'canghai_kuanglan', firstClearParts: ['BELT'], tip: '奇门架势命中可绕后破防。铜首第 2 回合出手时会以巨锚震浪，落水者下回合无法行动。逆浪分波重靴可免疫。',
+    setId: 'canghai_kuanglan', firstClearParts: ['BELT'], clearSkillId: 'bipo_shengong', tip: '奇门架势命中可绕后破防。铜首第 2 回合出手时会以巨锚震浪，落水者下回合无法行动。逆浪分波重靴可免疫。获胜可习得桃花·碧波神功。',
   },
   {
     id: 19, title: '积翠深处 · 奇门九宫石阵', boss: ['九宫木人偶', '桃花岛石阵阵灵', 'monk'], stance: 'TAICHI', hpPercent: 570, atkPercent: 500,
@@ -1169,8 +1169,8 @@ const STAGE_SEEDS: StageSeed[] = [
     id: 22, title: '狂澜火船 · 白驼蛇奴统领', environment: { water: true }, boss: ['白驼山驭蛇长老·蛇奴统领', '白驼精锐', 'assassin'], stance: 'AGILE', hpPercent: 450, atkPercent: 500,
     combat: { alignment: 'HERETIC', karma: -35, def: 130,
       periodicOnHit: { status: 'snakeVenom', attackPercent: 12, rounds: 2, maxStacks: 3 },
-      strikeWeakness: { name: '蛇阵被破', matches: [{ forms: ['PALM'], stance: 'FIERCE' }, { skillIds: ['mizong_da_shou'] }], breakDefense: true, stopPeriodic: true } },
-    setId: 'baituo_yushe', firstClearParts: ['WEAPON'], tip: '白驼金丝锦袍可抵抗毒雾。刚猛掌法或火毒大手印命中可破蛇阵，阻止再叠蛇毒。',
+      strikeWeakness: { name: '蛇阵被破', matches: [{ forms: ['PALM'], stance: 'FIERCE' }, { skillIds: ['dashouyin'] }], breakDefense: true, stopPeriodic: true } },
+    setId: 'baituo_yushe', firstClearParts: ['WEAPON'], tip: '白驼金丝锦袍可抵抗毒雾。刚猛掌法或密宗大手印命中可破蛇阵，阻止再叠蛇毒。',
   },
   { id: 23, title: '压鬼孤岛 · 西毒欧阳锋残影', boss: ['西毒·欧阳锋', '天下五绝', 'ouyangfeng'], stance: 'FIERCE', hpPercent: 320, atkPercent: 500, combat: { alignment: 'HERETIC', karma: -100, weapon: { form: 'STAFF', tier: 'orange' }, charge: { round: 2, name: '蛤蟆扑', damageMultiplier: 2, taichiCounterPercent: 10 } }, setId: 'hama_nimai', firstClearParts: ['HEAD'], tip: '欧阳锋第 2 回合蓄力。兰花拂穴手可打断，太极可在扑出时引他撞石。' },
   {
@@ -1188,10 +1188,10 @@ const STAGE_SEEDS: StageSeed[] = [
     puzzle: { name: '九宫算题', prompt: '把一至九填入九宫，每数恰好用一次，横、竖与两条对角线之和均相等。中宫填几？',
       options: ['三', '五', '七'], answer: '五', round: 1, correctText: '瑛姑失神两回合，暂时无法行动和闪避。', wrongText: '瑛姑摇头，施展泥鳅功迎战。',
       statuses: [{ status: 'STUN', rounds: 2 }, { status: 'DODGE_DOWN', percent: 100, rounds: 2 }] },
-    setId: 'jiuwei_linghu', firstClearParts: ['BELT'], tip: '可先答九宫算题。答对后瑛姑会失神两回合。',
+    setId: 'jiuwei_linghu', firstClearParts: ['BELT'], clearSkillId: 'hanyin_shenjian', tip: '可先答九宫算题。答对后瑛姑会失神两回合。获胜可习得黑沼·寒阴神箭。',
   },
-  { id: 26, title: '铁掌山门 · 水上漂裘千仞', boss: ['铁掌水上漂·裘千仞', '湘西铁掌帮主', 'ouyangfeng'], stance: 'FIERCE', hpPercent: 220, atkPercent: 500, combat: QIU_QIANREN_COMBAT, setId: 'tiezhang_kaishan', firstClearParts: ['WEAPON', 'ACC'], tip: '铁掌命中使疗伤降低 50%，持续 3 回合。第 2 回合蓄力焚石掌风，太极可化解，一阳指命中可打断。', replayPartIds: ['tiezhang_kaishan_weapon', 'tiezhang_kaishan_acc'] },
-  { id: 27, title: '大漠西征 · 撒麻尔罕铁甲千户', boss: ['花剌子模重甲亲军帅·忽鲁忽', '撒麻尔罕守将', 'assassin'], stance: 'FIERCE', hpPercent: 320, atkPercent: 500, combat: { def: 300, mounted: true, heavyArmor: true, weapon: { form: 'SPEAR', tier: 'orange' } }, setId: 'xizheng_jindao', firstClearParts: ['BOOTS'], tip: '普通刀剑破不了重甲，借武穆遗书奇谋卸其战马。' },
+  { id: 26, title: '铁掌山门 · 水上漂裘千仞', boss: ['铁掌水上漂·裘千仞', '湘西铁掌帮主', 'ouyangfeng'], stance: 'FIERCE', hpPercent: 220, atkPercent: 500, combat: QIU_QIANREN_COMBAT, setId: 'tiezhang_kaishan', firstClearParts: ['WEAPON', 'ACC'], clearSkillId: 'luoxuan_jiuying', tip: '铁掌命中使疗伤降低 50%，持续 3 回合。第 2 回合蓄力焚石掌风，太极可化解，一阳指命中可打断。获胜可悟得九阴·螺旋九影。', replayPartIds: ['tiezhang_kaishan_weapon', 'tiezhang_kaishan_acc'] },
+  { id: 27, title: '大漠西征 · 撒麻尔罕铁甲千户', boss: ['花剌子模重甲亲军帅·忽鲁忽', '撒麻尔罕守将', 'assassin'], stance: 'FIERCE', hpPercent: 320, atkPercent: 500, combat: { def: 300, mounted: true, heavyArmor: true, weapon: { form: 'SPEAR', tier: 'orange' } }, setId: 'xizheng_jindao', firstClearParts: ['BOOTS'], clearSkillId: 'feilong_zaitian', tip: '普通刀剑破不了重甲，借武穆遗书奇谋卸其战马。获胜可领悟降龙·飞龙在天。' },
   {
     id: 28, title: '烟雨楼头 · 全真七子天罡北斗', boss: ['长春子·丘处机', '全真七子', 'monk'], stance: 'TAICHI', hpPercent: 130, atkPercent: 400,
     combat: { speed: 132, parry: 30, alignment: 'RIGHTEOUS', weapon: { form: 'BLADE', tier: 'orange' }, formation: { name: '天罡北斗阵', parryPoints: 20 } },
@@ -1207,10 +1207,10 @@ const STAGE_SEEDS: StageSeed[] = [
       { name: '金国左翼死士', title: '赵王亲卫', portrait: 'bandit', stance: 'FIERCE', hpPercent: 47, atkPercent: 180, combat: JIN_DEATH_GUARD },
       { name: '金国右翼死士', title: '赵王亲卫', portrait: 'assassin', stance: 'FIERCE', hpPercent: 44, atkPercent: 180, combat: JIN_DEATH_GUARD },
     ],
-    setId: 'dajin_sishi', firstClearParts: ['WEAPON'], tip: '两名死士阵亡时各自爆一次。配轻功以奇门架势击飞，爆炸只波及己方前排。',
+    setId: 'dajin_sishi', firstClearParts: ['WEAPON'], clearSkillId: 'da_fumo_quan', tip: '两名死士阵亡时各自爆一次。配轻功以奇门架势击飞，爆炸只波及己方前排。获胜可习得九阴·大伏魔拳。',
   },
-  { id: 30, title: '华山之巅 · 疯魔逆九阴欧阳锋', boss: ['疯魔西毒·欧阳锋', '天下第一狂', 'ouyangfeng'], stance: 'FIERCE', hpPercent: 380, atkPercent: 400, combat: OUYANG_FENG_FRENZY, setId: 'niluan_jiuyin', firstClearParts: ['WEAPON', 'HEAD'],
-    tip: '每三回合以太极抵御全体掌风。欧阳锋气血降至两成时，靖蓉可配合主角绝技破局。击败第 24、30 关且黄蓉已入队，可译成梵文总纲。',
+  { id: 30, title: '华山之巅 · 疯魔逆九阴欧阳锋', boss: ['疯魔西毒·欧阳锋', '天下第一狂', 'ouyangfeng'], stance: 'FIERCE', hpPercent: 380, atkPercent: 400, combat: OUYANG_FENG_FRENZY, setId: 'niluan_jiuyin', firstClearParts: ['WEAPON', 'HEAD'], clearSkillId: 'yihun_dafa',
+    tip: '每三回合以太极抵御全体掌风。欧阳锋气血降至两成时，靖蓉可配合主角绝技破局。击败第 24、30 关且黄蓉已入队，可译成梵文总纲；首通亦悟得九阴·移魂大法。',
     replayPartIds: ['niluan_jiuyin_weapon', 'niluan_jiuyin_head'] },
 ]
 
@@ -1323,9 +1323,20 @@ export const TRIAL_ITEMS: ItemConfig[] = TRIAL_SETS.flatMap((set) =>
   })),
 )
 
-const cuixinDagger = TRIAL_ITEMS.find((item) => item.id === 'henglian_tongjia_weapon')!
-const jushiBelt = TRIAL_ITEMS.find((item) => item.id === 'henglian_tongjia_belt')!
+const trialBase = (id: string) => TRIAL_ITEMS.find((item) => item.id === id)!
+const cuixinDagger = trialBase('henglian_tongjia_weapon')
+const jushiBelt = trialBase('henglian_tongjia_belt')
+const changbaiWeapon = trialBase('changbai_canxian_weapon')
+const changbaiHead = trialBase('changbai_canxian_head')
+const bihaiWeapon = trialBase('bihai_chaosheng_weapon')
+const bihaiAcc = trialBase('bihai_chaosheng_acc')
+const tiezhangWeapon = trialBase('tiezhang_kaishan_weapon')
+const tiezhangAcc = trialBase('tiezhang_kaishan_acc')
+const niluanWeapon = trialBase('niluan_jiuyin_weapon')
+const niluanHead = trialBase('niluan_jiuyin_head')
+
 export const TRIAL_VARIANTS: readonly ItemConfig[] = [
+  // 第 07 关 · 铜尸陈玄风
   {
     ...cuixinDagger, id: 'henglian_tongjia_weapon_cuixin', baseItemId: cuixinDagger.id, name: `${cuixinDagger.name} · 摧心`,
     gearSkill: { name: '摧心双击', rageCost: 60, damagePercent: 75 },
@@ -1334,6 +1345,68 @@ export const TRIAL_VARIANTS: readonly ItemConfig[] = [
   {
     ...jushiBelt, id: 'henglian_tongjia_belt_jushi', baseItemId: jushiBelt.id, name: `${jushiBelt.name} · 聚势`,
     gearSkillDiscount: 20, signatureEffect: [jushiBelt.signatureEffect, '聚势降低装备特技怒气消耗 20%。'].filter(Boolean).join('。'),
+  },
+  // 第 13 关 · 参仙老怪梁子翁（毒爆追击循环 + 自净回血循环）
+  {
+    ...changbaiWeapon, id: 'changbai_canxian_weapon_duoming', baseItemId: changbaiWeapon.id, name: `${changbaiWeapon.name} · 噬毒`,
+    gearSkill: { name: '追魂夺命刺', rageCost: 55, damagePercent: 85 },
+    battleEffects: [...(changbaiWeapon.battleEffects ?? []), { kind: 'CRIT_POISON_BURST' }],
+    signatureEffect: [changbaiWeapon.signatureEffect, '暴击命中已中毒目标时立即额外结算一次毒伤（毒爆追击）。特技「追魂夺命刺」耗 55 怒气连刺两次，每击按外功威力 85% 结算。'].filter(Boolean).join('。'),
+  },
+  {
+    ...changbaiHead, id: 'changbai_canxian_head_canling', baseItemId: changbaiHead.id, name: `${changbaiHead.name} · 参灵`,
+    battleEffects: [...(changbaiHead.battleEffects ?? []), { kind: 'ROUND_CLEANSE' }, { kind: 'HEAL', trigger: 'ROUND_END', target: 'SELF', unit: 'MAX_HP_PERCENT', amount: 4 }],
+    signatureEffect: [changbaiHead.signatureEffect, '每回合开始驱散自身 1 个异常，回合末回复自身 4% 最大气血（可吃长白两件套自愈加成）。'].filter(Boolean).join('。'),
+  },
+  // 第 21 关 · 东邪黄药师（暴击回怒绝技循环 + 偶数回合全队清毒续航）
+  {
+    ...bihaiWeapon, id: 'bihai_chaosheng_weapon_chaoyin', baseItemId: bihaiWeapon.id, name: `${bihaiWeapon.name} · 潮音`,
+    gearSkill: { name: '碧海双音破', rageCost: 65, damagePercent: 95 },
+    battleEffects: [...(bihaiWeapon.battleEffects ?? []), { kind: 'CRIT_RAGE', amount: 15 }],
+    signatureEffect: [bihaiWeapon.signatureEffect, '暴击时额外回复 15 点怒气，加速绝技周转。特技「碧海双音破」耗 65 怒气连击两次，每击按外功威力 95% 结算。'].filter(Boolean).join('。'),
+  },
+  {
+    ...bihaiAcc, id: 'bihai_chaosheng_acc_jiuhua', baseItemId: bihaiAcc.id, name: `${bihaiAcc.name} · 回春`,
+    battleEffects: [
+      ...(bihaiAcc.battleEffects ?? []),
+      { kind: 'ROUND_TEAM_RESTORE', every: 2, hpPercent: 6 },
+      { kind: 'ROUND_END_MP_RECOVERY', percent: 8 },
+    ],
+    signatureEffect: [bihaiAcc.signatureEffect, '每逢偶数回合末为存活队友驱散中毒、流血并回复 6% 最大气血，自身每回合末回复 8% 最大内力。'].filter(Boolean).join('。'),
+  },
+  // 第 26 关 · 铁掌水上漂裘千仞（绝技追击破防循环 + 暴击抢攻连招循环）
+  {
+    ...tiezhangWeapon, id: 'tiezhang_kaishan_weapon_fenshi', baseItemId: tiezhangWeapon.id, name: `${tiezhangWeapon.name} · 焚石`,
+    gearSkill: { name: '焚石破岳掌', rageCost: 65, damagePercent: 100 },
+    battleEffects: [
+      ...(tiezhangWeapon.battleEffects ?? []),
+      { kind: 'OUTER_FOLLOW_UP', trigger: 'ULT_CAST', chancePercent: 100, moveName: '铁掌余震', powerRatio: 1.25, noParry: true },
+    ],
+    signatureEffect: [tiezhangWeapon.signatureEffect, '释放绝技后必定追加一次不可招架的「铁掌余震」（125% 威力）。特技「焚石破岳掌」耗 65 怒气连击两次，每击按外功威力 100% 结算。'].filter(Boolean).join('。'),
+  },
+  {
+    ...tiezhangAcc, id: 'tiezhang_kaishan_acc_shuishang', baseItemId: tiezhangAcc.id, name: `${tiezhangAcc.name} · 踏浪`,
+    battleEffects: [
+      ...(tiezhangAcc.battleEffects ?? []),
+      { kind: 'CRIT_ACTION', advancePercent: 25, followUpChance: 35, moveName: '踏浪追掌', powerRatio: 1.1 },
+    ],
+    signatureEffect: [tiezhangAcc.signatureEffect, '暴击时有 35% 概率顺势追加 110% 威力的「踏浪追掌」并抢占 25% 行动节奏，加快铁掌叠破防。'].filter(Boolean).join('。'),
+  },
+  // 第 30 关 · 疯魔逆九阴欧阳锋（封穴照开绝技狂战循环 + 开场护盾抗控解围）
+  {
+    ...niluanWeapon, id: 'niluan_jiuyin_weapon_kuangsheng', baseItemId: niluanWeapon.id, name: `${niluanWeapon.name} · 倒转`,
+    gearSkill: { name: '逆脉断穹斩', rageCost: 70, damagePercent: 110 },
+    battleEffects: [...(niluanWeapon.battleEffects ?? []), { kind: 'POINT_CAST_IMMUNITY' }, { kind: 'HIT_RAGE', amount: 12 }],
+    signatureEffect: [niluanWeapon.signatureEffect, '怒气与内力充足时，被封穴或点穴眩晕仍可强行释放绝技，且每次受击额外积攒 12 点怒气。特技「逆脉断穹斩」耗 70 怒气连斩两次，每击按外功威力 110% 结算。'].filter(Boolean).join('。'),
+  },
+  {
+    ...niluanHead, id: 'niluan_jiuyin_head_tongtian', baseItemId: niluanHead.id, name: `${niluanHead.name} · 极境`,
+    battleEffects: [
+      ...(niluanHead.battleEffects ?? []),
+      { kind: 'ROUND_START_SHIELD', maxMpPercent: 12, openingSelfOnly: true },
+      { kind: 'CLEANSE_CONTROL' },
+    ],
+    signatureEffect: [niluanHead.signatureEffect, '开战获得相当于自身最大内力 12% 的护体气盾，且每回合开始驱散自身 1 个控制状态。'].filter(Boolean).join('。'),
   },
 ]
 

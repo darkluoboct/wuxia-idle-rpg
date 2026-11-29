@@ -21,8 +21,14 @@ export function temperCost(stars: number, pity: number) {
   return { iron: stars + 1, stones: Math.ceil((stars + 1) / 2), rate: Math.min(100, TEMPER_RATES[stars] + pity) }
 }
 
-export function reforgeCost(lock: boolean) {
-  return lock ? 900 : 600
+export function isReforgeHalfPrice(now: number) {
+  const hour = jianghuHour(new Date(now))
+  return hour === 23 || hour === 0
+}
+
+export function reforgeCost(lock: boolean, now?: number) {
+  const base = lock ? 900 : 600
+  return now !== undefined && isReforgeHalfPrice(now) ? Math.floor(base / 2) : base
 }
 
 export function forgeMaterialLabel(iron: number, stones: number) {
@@ -72,6 +78,8 @@ export function salvageYield(item: ItemConfig) {
     (item.setId && sectEquipmentSetOf(item.setId))) return
   if (item.tier === 'green') return { iron: 2, stones: 1 }
   if (item.tier === 'blue') return { iron: 4, stones: 2 }
+  if (item.tier === 'purple') return { iron: 8, stones: 4 }
+  if (item.tier === 'orange') return { iron: 16, stones: 8 }
 }
 
 function inUse(itemId: string, presets: readonly LoadoutPresetDTO[]) {
@@ -98,11 +106,9 @@ export function forgeBlockReason(
   }
   if (input.action === 'reforge') {
     if (player.currentMapId !== 'jiaxing_suburb') return '请到嘉兴南湖的鬼市铁匠炉'
-    const hour = jianghuHour(new Date(now))
-    if (hour !== 23 && hour !== 0) return '鬼市铁匠炉在北京时间 23:00–00:59 开炉'
     if ((input.lock === 'primary' && !player.equipmentAffixes?.[item.id]) ||
       (input.lock === 'secondary' && !state?.secondary)) return '请选择已有的词条锁定'
-    if (player.silver < reforgeCost(!!input.lock)) return '纹银不足'
+    if (player.silver < reforgeCost(!!input.lock, now)) return '纹银不足'
   }
 }
 
@@ -141,7 +147,7 @@ export function forgeEquipment(
 
   const lock = input.lock
   settleBeforeChange?.()
-  const silver = reforgeCost(!!lock)
+  const silver = reforgeCost(!!lock, now)
   player.silver -= silver
   const primary = player.equipmentAffixes ??= {}
   if (lock !== 'primary') primary[item.id] = rollEquipmentAffix(item, 'REFORGE', rng)
