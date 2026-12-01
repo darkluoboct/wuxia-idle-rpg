@@ -83,6 +83,7 @@ export function useArtifacts({ actions, battle, chat }: {
     if (cause === 'GRANT') return `【${newOwner}】通过丐帮终考，洪七公亲手传下【${staffName}】！`
     if (cause === 'RECALL') return `【${previousOwner}】久未露面，【${staffName}】已由丐帮传功长老收回代守，够资格的侠客都可上君山擂台。`
     if (cause === 'BETRAY') return `【${previousOwner}】叛出丐帮，【${staffName}】已被传功长老收回。`
+    if (cause === 'RETIRE') return `【${previousOwner}】退隐江湖，【${staffName}】已交还丐帮传功长老代守，够资格的侠客都可上君山擂台。`
     return previousOwner
       ? `君山擂台易主：【${newOwner}】击败【${previousOwner}】，夺得【${staffName}】！`
       : `【${newOwner}】胜过代守的传功长老，执掌【${staffName}】！`
@@ -97,6 +98,7 @@ export function useArtifacts({ actions, battle, chat }: {
   function announceLoss({ cause, iron, by }: ArtifactLoss) {
     const reason = cause === 'SEIZE' ? `【${by}】在君山擂台胜了你，夺走了【${staffName}】`
       : cause === 'RECALL' ? `你连续 ${DAGOU_STAFF.idleRecallMs / 3_600_000} 小时没有露面，【${staffName}】已由传功长老收回代守`
+        : cause === 'RETIRE' ? `你删除角色时，【${staffName}】已交还传功长老代守`
         : `你叛出丐帮，【${staffName}】被传功长老当场收回`
     appendLog('JIANGHU', [
       { type: 'tag', text: '兵器谱', tone: 'red' },

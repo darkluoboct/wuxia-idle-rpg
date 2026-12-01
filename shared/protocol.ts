@@ -123,7 +123,7 @@ export interface PlayerDTO {
   patrolIngot?: { week: number; got: number } // 巡历宝箱本周已得的元宝（按周封顶）
   artifactDuel?: { day: number; used: number } // 君山擂台当日已上擂次数
   artifactHonors?: string[]         // 曾执掌过的全服唯一真品
-  artifactLoss?: { itemId: string; at: number; cause: 'SEIZE' | 'RECALL' | 'BETRAY'; iron: number; by: string | null } // 最近一次失去真品
+  artifactLoss?: { itemId: string; at: number; cause: 'SEIZE' | 'RECALL' | 'BETRAY' | 'RETIRE'; iron: number; by: string | null } // 最近一次失去真品；RETIRE 为删除角色时交还
   stallOpen?: number                // 自己在鬼市还没收摊的摊位数
   stallSystem?: { day: number; bought: string[] } // 当日已买过的鬼市散客摊
   stallIncome?: { at: number; silver: number; returned: number } // 最近一次收摊结算：入账纹银、退回的货物份数
@@ -866,7 +866,7 @@ export type WsServerEvent =
   | { event: 'CHAT_REJECTED'; data: { code: string; message: string } }
   | { event: 'WORLD_CHAT'; data: { id: string; channel: 'WORLD' | 'SECT' | 'RUMOR'; sender: string; sect: string; content: string; time: string } }
   | { event: 'SECT_BOUNTY_ISSUED'; data: { traitorName: string; sectName: string; stolenSkill: string; rewardSilver: number } }
-  | { event: 'UNIQUE_ARTIFACT_CHANGED'; data: { itemId: string; cause: 'GRANT' | 'SEIZE' | 'RECALL' | 'BETRAY'; newOwner: string | null; previousOwner: string | null } }
+  | { event: 'UNIQUE_ARTIFACT_CHANGED'; data: { itemId: string; cause: 'GRANT' | 'SEIZE' | 'RECALL' | 'BETRAY' | 'RETIRE'; newOwner: string | null; previousOwner: string | null } }
   | { event: 'AUCTION_OUTBID'; data: { day: number; itemId: string; refund: number; price: number } }
   | { event: 'STALL_SOLD'; data: { kind: 'HERB' | 'FRAGMENT'; goodsId: string; qty: number; silver: number } }
   | { event: 'MAIL_NEW'; data: { title: string } }

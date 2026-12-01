@@ -190,8 +190,8 @@ function enterJianghu() {
           <template v-else>
             <p class="dialog-description">删除「{{ selected?.nickname }}」后，他的修为、元宝、纹银、装备、武学与伙伴一并清除，可以马上新建一位侠客。</p>
             <ul class="delete-notes">
-              <li>持有的真品神兵交还传功长老，摆着的摊位一并撤掉。</li>
-              <li>正在共修、暗拍领先或结义组队时不能删除。</li>
+              <li>持有的真品神兵交还传功长老代守。</li>
+              <li>正在共修、暗拍领先、结义组队或鬼市还摆着摊时不能删除。</li>
               <li>误删或账号被盗删的，30 天内联系客服可以恢复；新建角色之后就不能恢复了。</li>
             </ul>
             <label class="name-label" for="delete-name">输入角色名「{{ selected?.nickname }}」确认</label>

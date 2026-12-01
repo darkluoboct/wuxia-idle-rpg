@@ -2718,7 +2718,7 @@ describe('联机战斗', { skip: connection ? false : '请设置 GAME_TEST_DATAB
     }
   })
 
-  it('P0 打狗棒唯一性与删号恢复：执棒与在售摊位禁止删号，收棒清伙伴槽，旧快照恢复自动剔除真品不触发 23505', async () => {
+  it('P0 打狗棒唯一性与删号恢复：在售摊位禁止删号，收棒清伙伴槽，旧快照恢复自动剔除真品不触发 23505', async () => {
     const gm = await opsAdmin('gm_p0_restore', 'OPERATOR')
     const [holder, other] = await Promise.all([createPlayer('p0_del_a'), createPlayer('p0_del_b')])
     const { nickname } = (await holder.read()).player
@@ -2726,13 +2726,11 @@ describe('联机战斗', { skip: connection ? false : '请设置 GAME_TEST_DATAB
       method: 'POST', url: '/api/v1/player/delete', headers: who.headers, payload: { nickname: who.snapshot.player.nickname, password: who.password },
     })
 
-    // 1. 持有打狗棒真品禁止删号
+    // 1. 让 holder 执掌打狗棒真品
     await db.query('DELETE FROM player_items WHERE item_id = $1', [DAGOU_STAFF.itemId])
     await db.query('DELETE FROM unique_artifacts WHERE item_id = $1', [DAGOU_STAFF.itemId])
     await db.query('INSERT INTO player_items (player_id, item_id) VALUES ($1, $2)', [holder.id, DAGOU_STAFF.itemId])
     await db.query('INSERT INTO unique_artifacts (item_id, holder_id, held_since, seen_at) VALUES ($1, $2, $3, $3)', [DAGOU_STAFF.itemId, holder.id, Date.now()])
-    const delArtifact = await remove(holder)
-    assert.deepEqual([delArtifact.statusCode, delArtifact.json().code], [409, 'DELETE_HOLDING_ARTIFACT'])
 
     // 2. 叛离丐帮触发 takeArtifact 时，同时清理伙伴武器槽里的真品
     await profile(holder.id, { currentSectId: 'gaibang', sectRank: 4 })
@@ -2785,6 +2783,50 @@ describe('联机战斗', { skip: connection ? false : '请设置 GAME_TEST_DATAB
     // 清理真品，避免影响后续测试
     await db.query('DELETE FROM player_items WHERE item_id = $1', [DAGOU_STAFF.itemId])
     await db.query('DELETE FROM unique_artifacts WHERE item_id = $1', [DAGOU_STAFF.itemId])
+  })
+
+  it('删号时执掌的打狗棒交还传功长老：摘下配装、留失棒记录再转存，全服传告，擂台转为无主', async () => {
+    const itemId = DAGOU_STAFF.itemId
+    const [holder, watcher] = await Promise.all([createPlayer('retire_a'), createPlayer('retire_b')])
+    await db.query('DELETE FROM player_items WHERE item_id = $1', [itemId])
+    await db.query('DELETE FROM unique_artifacts WHERE item_id = $1', [itemId])
+    // 九天前得棒，至少守过一届，交还时按届数补偿玄铁
+    const heldSince = Date.now() - 9 * 86_400_000
+    await db.query('INSERT INTO player_items (player_id, item_id) VALUES ($1, $2)', [holder.id, itemId])
+    await db.query('INSERT INTO unique_artifacts (item_id, holder_id, held_since, seen_at) VALUES ($1, $2, $3, $4)', [itemId, holder.id, heldSince, Date.now()])
+    const [preset] = holder.snapshot.loadouts
+    await db.query('UPDATE player_loadouts SET preset = $3 WHERE player_id = $1 AND preset_idx = $2', [holder.id, preset.presetIdx, { ...preset, weaponId: itemId }])
+    const socket = await watcher.connect()
+    try {
+      const news = (async () => {
+        for await (const [message] of on(socket, 'message', { signal: AbortSignal.timeout(5_000) })) {
+          const parsed = JSON.parse(message.data) as WsServerEvent
+          if (parsed.event === 'UNIQUE_ARTIFACT_CHANGED') return parsed.data
+        }
+      })()
+      const removed = await app.inject({
+        method: 'POST', url: '/api/v1/player/delete', headers: holder.headers, payload: { nickname: holder.snapshot.player.nickname, password: holder.password },
+      })
+      assert.equal(removed.statusCode, 200, removed.body)
+      assert.deepEqual(await news, { itemId, cause: 'RETIRE', newOwner: null, previousOwner: holder.snapshot.player.nickname })
+
+      const { rows: [staff] } = await db.query<{ holder_id: string | null; held_since: string }>('SELECT holder_id, held_since FROM unique_artifacts WHERE item_id = $1', [itemId])
+      assert.equal(staff.holder_id, null)
+      assert.ok(Number(staff.held_since) > heldSince)
+      assert.equal((await watcher.read<ArtifactBoardDTO>('/market/artifacts')).artifacts[0].state, 'VACANT')
+
+      type Archived = { player: { profile: PlayerSnapshot['player'] }; items: { item_id: string }[]; loadouts: { preset_idx: number; preset: { weaponId: string | null } }[] }
+      const { rows: [{ snapshot }] } = await db.query<{ snapshot: Archived }>('SELECT snapshot FROM deleted_players WHERE id = $1', [holder.id])
+      assert.ok(!snapshot.items.some((item) => item.item_id === itemId))
+      assert.equal(snapshot.loadouts.find((entry) => entry.preset_idx === preset.presetIdx)?.preset.weaponId, null)
+      const loss = snapshot.player.profile.artifactLoss
+      assert.deepEqual([loss?.itemId, loss?.cause, loss?.by], [itemId, 'RETIRE', null])
+      assert.ok((loss?.iron ?? 0) >= DAGOU_STAFF.ironPerDefense)
+    } finally {
+      socket.close()
+      await db.query('DELETE FROM player_items WHERE item_id = $1', [itemId])
+      await db.query('DELETE FROM unique_artifacts WHERE item_id = $1', [itemId])
+    }
   })
 
   it('P0 运营后台安全：登录失败入审计且不记密码，发邮件与资产调整支持 Idempotency-Key 幂等防重发', async () => {
