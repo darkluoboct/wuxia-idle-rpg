@@ -166,6 +166,9 @@ const rematchAction = computed<(() => void) | null>(() => {
   return null
 })
 
+/** 打输了而背包里有更强的装备：一键换上再战 */
+const strongerGear = computed(() => !won.value && !retreated.value && !store.isBattlePlaying && rematchAction.value ? store.strongerGear() : undefined)
+
 function goArsenal() {
   store.closeBattleStage()
   store.selectTab('ARSENAL')
@@ -353,8 +356,12 @@ function goArsenal() {
             <button type="button" class="btn btn-sm" @click="goArsenal">前往武库</button>
           </template>
           <template v-else-if="!won">
-            <span class="text-sm text-ink3">可以先去武库换打法、挑件装备，再来一战。</span>
+            <span class="text-sm text-ink3">{{ strongerGear ? `背包里有 ${strongerGear.count} 件更强的装备，换上再来一战。` : '可以先去武库换打法、挑件装备，再来一战。' }}</span>
             <div class="flex flex-wrap items-center gap-2">
+              <button
+                v-if="strongerGear" type="button" class="btn btn-sm btn-gold" :disabled="store.onlineActionBusy"
+                @click="store.equipStrongest()"
+              >换上更强装备（战力 +{{ strongerGear.gain.toLocaleString() }}）</button>
               <button v-if="rematchAction" type="button" class="btn btn-sm btn-seal" :disabled="store.onlineActionBusy" @click="rematchAction()">再战一次</button>
               <button type="button" class="btn btn-sm btn-gold" @click="goArsenal">前往武库</button>
             </div>

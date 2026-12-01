@@ -914,7 +914,7 @@ describe('故人寻访', () => {
     s.reunionGift('meichaofeng')
     expect(s.reunionView('meichaofeng').step).toBe('BATTLE')
     s.player.stats.agi = 80
-    s.player.level = 32 // 重逢战按等级取推荐等级不超过它的主线首领（卷一最高 Lv.40），Lv.32 对上 4-2
+    s.player.level = 26 // 重逢战按等级取推荐等级不超过它的主线首领（卷一最高 Lv.40），Lv.26 对上 4-2
     s.reunionBattle('meichaofeng')
     expect(s.activeBattle).toMatchObject({ sceneTitle: '故人重逢 · 梅超风', winner: 'ALLY' })
     expect(s.activeBattle?.units.find((unit) => unit.slot === 'ENEMY_LEFT')?.name).toBe('全真执剑弟子')

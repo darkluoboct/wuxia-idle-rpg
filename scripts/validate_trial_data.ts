@@ -105,7 +105,11 @@ for (let id = 1; id <= 30; id++) {
   if (hours === undefined) fail(`第 ${id} 关缺少巡历时长`)
   else totalHours += hours
 }
-if (Math.abs(totalHours - 703.83) > 0.5) fail(`巡历总时长应约 703.83 小时，实际 ${totalHours.toFixed(2)}`)
+if (Math.abs(totalHours - 451.83) > 0.5) fail(`巡历总时长应约 451.83 小时，实际 ${totalHours.toFixed(2)}`)
+for (let id = 2; id <= 30; id++) {
+  if (TRIAL_PATROL_HOURS[id] < TRIAL_PATROL_HOURS[id - 1]) fail(`第 ${id} 关巡历时长短于上一关`)
+  if (TRIAL_PATROL_HOURS[id] > 3 * Math.max(TRIAL_PATROL_HOURS[id - 1], 2)) fail(`第 ${id} 关巡历时长比上一关跳得太猛`)
+}
 
 const replayStage = TRIAL_STAGES.filter((stage) => stage.replayPartIds)
 const unlockStage = TRIAL_STAGES.filter((stage) => stage.unlock)

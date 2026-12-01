@@ -13,7 +13,7 @@ import {
   IDLE_CAP_MS, switchPatrolStage, TRIAL_PATROL_HOURS, TRIAL_REPLAY_HOURS, TRIAL_STAGES, trialBossMp, trialFirstClearKarma, trialFirstClearQi, trialRewardHp, trialItemOf, trialPartId, trialPuzzleOutcome,
   trialStageOf, upgradesPatrolYield, type TrialRoll, type TrialStageConfig,
 } from '../../shared/trialStages.ts'
-import { appraiseGhostCurio, autoEquipItem, autoSeatCompanions, recruitedCompanionIds, wieldStoryWeapon, averageBoostPct, autoEquipSkill, canEnterMap, canReceiveSnakeRecipe, cityInspectionDue, coCultivationRate, computeIdleRewards, createNewGameCharacter, createStarterCharacter, cultivatePlayer, cultivationRate, cultivationRates, GHOST_APPRAISAL_SWORD, idleQiNumerator, innAffinityGain, startIdle, innGiftsRemaining, innVisitDay, karmaAfterEvent, legacyAcupoints, planMapJourney, recipeForPlayer, resolveSeaVoyage, settlePatrolCaches, trialFirstClearSilver } from '../../shared/player.ts'
+import { appraiseGhostCurio, autoEquipItem, autoSeatCompanions, recruitedCompanionIds, wieldStoryWeapon, averageBoostPct, autoEquipSkill, canEnterMap, canReceiveSnakeRecipe, cityInspectionDue, coCultivationRate, computeIdleRewards, createNewGameCharacter, createStarterCharacter, cultivatePlayer, cultivationRate, cultivationRates, GHOST_APPRAISAL_SWORD, idleQiNumerator, innAffinityGain, startIdle, startIdleAfterPrologue, innGiftsRemaining, innVisitDay, karmaAfterEvent, legacyAcupoints, planMapJourney, recipeForPlayer, resolveSeaVoyage, settlePatrolCaches, trialFirstClearSilver } from '../../shared/player.ts'
 import { HUASHAN_HONORS, HUASHAN_RESPECT_QI, huashanDay, huashanRankReward, huashanRatingSwing, huashanSeason, huashanSeasonEndsAt } from '../../shared/huashan.ts'
 import { GAIBANG_DEBATE, GAIBANG_FINAL_DISHES, gaibangDishFlag, gaibangDishPrepared, gaibangSilverGain } from '../../shared/gaibang.ts'
 import { BETRAYAL_BOUNTY, grantJiangnanGraduationGift, SECT_CHIEF_SALUTE_QI, SECT_CONTEST_MIN_RANK, SECT_SALUTE_QI, sectContestEndsAt, sectContestWeek, sectContributionGain, sectExamBlockReason, sectPromotion, sectPromotionRewards, sectSkillRewardIds, simulateSectTrial } from '../../shared/sectProgress.ts'
@@ -3590,6 +3590,7 @@ export function registerGame(app: FastifyInstance, rooms: ReturnType<typeof regi
       creditBattleEffectLoot(player, report)
       rewardedChapters.push(chapter.id)
       player.maxChapterId = Math.max(player.maxChapterId, chapter.id + 1)
+      startIdleAfterPrologue(player, chapter.id, now)
       const { rewards, narration } = await grantStoryReward(client, character, {
         ...storyFirstClearReward(chapter),
         flags: undefined, // 主线标记从首胜记录读取，旧档同样生效。

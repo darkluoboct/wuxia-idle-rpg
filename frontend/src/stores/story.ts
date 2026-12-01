@@ -20,7 +20,7 @@ import { gaibangSilverGain } from '../../../shared/gaibang.ts'
 import { addAdventureObjective, adventureEncounter } from '../../../shared/storyData.ts'
 import { battleEnvironmentAt } from '../../../shared/combatMeta.ts'
 import { openToOrigin } from '../../../shared/origins.ts'
-import { wieldStoryWeapon } from '../../../shared/player.ts'
+import { startIdleAfterPrologue, wieldStoryWeapon } from '../../../shared/player.ts'
 import { STORY_SNAKE_ADVENTURE, storyEncounter } from '../../../shared/storySnake.ts'
 import { storyGateBlock, storyGateText } from '../../../shared/stageScripts.ts'
 import { usePlayerStore } from './playerStore'
@@ -184,6 +184,7 @@ export function useStory({ cultivation, battle, actions }: {
     const node = STORY_CHAPTERS.find((n) => n.id === nodeId)
     if (!node) return
     claimedNodeIds.value.push(nodeId)
+    startIdleAfterPrologue(player.value, nodeId, Date.now())
     applyReward(node.firstClear, 'JIANGHU')
     if (wieldStoryWeapon(Object.values(presets.value), node.code, ownedItemIds.value)) {
       const weapon = ITEMS[currentLoadout.value.weaponId ?? '']

@@ -13,6 +13,8 @@ import { forgeEquipment, forgeMaterialLabel } from '../../../shared/equipmentFor
 import { spendSkillFragments } from '../../../shared/sectExchange.ts'
 import { equippedGearSkill, patrolEncounterRate, trialAffixLabel } from '../../../shared/trialStages.ts'
 import { MAX_SKILL_MASTERY, getSkillMasteryCap, skillFragmentDiscount, skillUpgradeCost } from '../../../shared/skillMastery.ts'
+import { partyCombatPower } from '../../../shared/battle.ts'
+import { strongestGearPatch } from '../../../shared/player.ts'
 import { usePlayerStore } from './playerStore'
 import { storeToRefs } from 'pinia'
 import { useGameUiStore } from './gameUiStore'
@@ -28,7 +30,7 @@ export function useLoadout({ actions, revision, trial, cultivation }: {
   cultivation: Pick<ReturnType<typeof useCultivation>, 'settleMockIdle' | 'showIdleGain' | 'settleMockBeforeLoadoutChange'>
 }) {
   const playerStore = usePlayerStore()
-  const { ownedItemIds, player, presets, learnedSkills, martialStats, currentLoadout, companionAffinity } = storeToRefs(playerStore)
+  const { ownedItemIds, player, presets, learnedSkills, martialStats, currentLoadout, companionAffinity, collectionBonus } = storeToRefs(playerStore)
   const { companionOf } = playerStore
   const uiStore = useGameUiStore()
   const { appendLog, showToast } = uiStore
@@ -116,6 +118,24 @@ export function useLoadout({ actions, revision, trial, cultivation }: {
     return updateLoadout({ [EQUIP_SLOT_META[it.slot].field]: itemId }, `已装备【${it.name}】`)
   }
 
+  /** 背包里比身上更强的装备：一键换装要改的字段、件数与全队战力涨幅；已是最强时为空 */
+  function strongerGear() {
+    const power = (loadout: LoadoutPresetDTO) => partyCombatPower(player.value, loadout, collectionBonus.value, companionOf, learnedSkills.value)
+    const patch = strongestGearPatch(currentLoadout.value, ownedItemIds.value, player.value.stats, power)
+    const count = Object.keys(patch).length
+    return count ? { patch, count, gain: power({ ...currentLoadout.value, ...patch }) - power(currentLoadout.value) } : undefined
+  }
+
+  /** 一键换装：主角每个部位换上让全队战力最高的一件，伙伴身上的不动 */
+  function equipStrongest() {
+    const better = strongerGear()
+    if (!better) {
+      showToast('身上已是最强的装备。', 'info')
+      return
+    }
+    return updateLoadout(better.patch, `换上 ${better.count} 件更强的装备，全队战力 +${better.gain.toLocaleString()}`)
+  }
+
   function equipCompanionItem(companionId: string, slot: PersonalEquipSlot, itemId: string | null) {
     const preset = currentLoadout.value
     if (companionId !== preset.leftCompanionId && companionId !== preset.rightCompanionId) return
@@ -196,6 +216,8 @@ export function useLoadout({ actions, revision, trial, cultivation }: {
     getSkillUpgradeCost,
     upgradeSkillMastery,
     equipItem,
+    strongerGear,
+    equipStrongest,
     equipCompanionItem,
     equipCompanionWeapon,
     changeEquipmentForge,

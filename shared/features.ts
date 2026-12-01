@@ -37,7 +37,7 @@ export interface FeatureConfig {
 export const FEATURES: readonly FeatureConfig[] = [
   {
     id: 'TRIAL', name: '三十关历练', title: '序章 · 忘机遗言', requirement: { node: 1 },
-    opens: ['修行：打坐吐纳、冲穴、突破', '江湖：三十关历练与巡历挂机', '武库：武学、装备与伙伴编队'],
+    opens: ['修行：已开始挂机，打坐吐纳与巡历下线也照常累计', '修行：冲穴、突破', '江湖：三十关历练', '武库：武学、装备与伙伴编队'],
     speaker: '忘机客', portrait: 'wangchongyang',
     pages: [
       '黑衣人落荒而逃。老者倚着神龛喘息，把一册残卷和一枚铁八卦塞进你手里：「老朽自号忘机客……这卷《武库残卷》不载招式，却映得出天下武学。旁人说你经脉郁结、学不得武，那是他们不识货。」',

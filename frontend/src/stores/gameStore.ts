@@ -471,6 +471,8 @@ export const useGameStore = defineStore('wuxiaGame', () => {
     leaveSect: sect.leaveSect,
     upgradeSkillMastery: loadout.upgradeSkillMastery,
     equipItem: loadout.equipItem,
+    strongerGear: loadout.strongerGear,
+    equipStrongest: loadout.equipStrongest,
     equipCompanionItem: loadout.equipCompanionItem,
     equipCompanionWeapon: loadout.equipCompanionWeapon,
     changeEquipmentForge: loadout.changeEquipmentForge,

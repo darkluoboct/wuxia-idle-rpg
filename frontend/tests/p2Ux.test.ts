@@ -173,6 +173,30 @@ describe('P2-1: 演武台倍速/暂停、防守方横幅色、窄屏近 5 回合
       disposePinia(pinia)
     }
   })
+
+  it('战败页：背包里有更强的装备时给「换上更强装备」，点了换上并收起按钮', async () => {
+    const pinia = createPinia()
+    const store = useGameStore(pinia)
+    store.startGame('DEMO')
+    const better = store.strongerGear()
+    expect(better).toBeDefined()
+    store.activeBattle = sampleReport()
+    store.isBattlePlaying = false
+    const view = mount(StageHeaderArena, { global: { plugins: [pinia] } })
+    try {
+      const button = () => view.findAll('button').find((b) => b.text().startsWith('换上更强装备'))
+      expect(button()?.text()).toBe(`换上更强装备（战力 +${better!.gain.toLocaleString()}）`)
+      expect(view.text()).toContain(`背包里有 ${better!.count} 件更强的装备`)
+      await button()!.trigger('click')
+      await nextTick()
+      expect(store.strongerGear()).toBeUndefined()
+      expect(button()).toBeUndefined()
+      expect(view.findAll('button').some((b) => b.text() === '再战一次')).toBe(true)
+    } finally {
+      view.unmount()
+      disposePinia(pinia)
+    }
+  })
 })
 
 describe('P2-2: 日志按频道分桶保底与江湖筛选', () => {

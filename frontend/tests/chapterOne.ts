@@ -4,12 +4,11 @@
  * 用来核第一章的数值与战斗节奏：每场首战打几回合、剩多少血、什么时候打到。
  */
 import { vi } from 'vitest'
-import { ACUPOINTS, ITEMS, REALMS, SECTS, SKILLS } from '@/config/gameData'
+import { ACUPOINTS, REALMS, SECTS, SKILLS } from '@/config/gameData'
 import type { BattleReportDTO, LoadoutPresetDTO, OriginId } from '@/network/protocol'
 import { calcNextLevelQi } from '@/network/mockEngine'
 import { computeCompanionDerivedStats, computeDerivedStats } from '../../shared/battle.ts'
-import { EQUIP_SLOT_META, PERSONAL_EQUIP_SLOTS } from '../../shared/combatMeta.ts'
-import { meetsItemStatRequirement } from '../../shared/gameData.ts'
+import { strongestGearPatch } from '../../shared/player.ts'
 import { getSkillMasteryCap, skillPowerAtMastery } from '../../shared/skillMastery.ts'
 import { HAND_THREE_YANG } from '../../shared/ftueQuests.ts'
 import { STORY_TIMELINE, storyGateBlock, type StageKey } from '../../shared/stageScripts.ts'
@@ -50,6 +49,8 @@ export interface Playthrough {
   cleared: Partial<Record<StageKey, number>>
   minutes: number
   events: string[]
+  /** 懒玩家打输后点「换上更强装备」的游戏分钟 */
+  gearSwaps: number[]
 }
 
 const STEP_MIN = 5
@@ -80,7 +81,7 @@ export function playChapterOne({ origin = 'yujia', until = 'T07', maxMinutes = 2
   toSect?: boolean
   /**
    * 玩家怎么打理行头（全卷模拟用）：
-   *   · lazy     只穿自动装上的东西，伙伴靠入队时自动编进空位
+   *   · lazy     从不进武库：只穿自动装上的东西，伙伴靠入队时自动编进空位；打输了才点战败页的「换上更强装备」
    *   · typical  新掉的装备按战力换上（一般玩家，全卷数值按这一档定）
    *   · diligent 另外挑最强的两位伙伴、换威力最高的外功与绝技，等级卡在境界上限时拿多余真气参悟
    */
@@ -101,6 +102,7 @@ export function playChapterOne({ origin = 'yujia', until = 'T07', maxMinutes = 2
   const cleared: Playthrough['cleared'] = {}
   const events: string[] = []
   const attempts: Partial<Record<StageKey, number>> = {}
+  const gearSwaps: number[] = []
   let minute = 0
 
   const isCleared = (key: StageKey) => {
@@ -145,6 +147,10 @@ export function playChapterOne({ origin = 'yujia', until = 'T07', maxMinutes = 2
     if (won && cleared[key] === undefined) cleared[key] = minute
     s.closeStageScroll()
     s.closeBattleStage()
+    if (!won && kit === 'lazy' && s.strongerGear()) {
+      s.equipStrongest()
+      gearSwaps.push(minute)
+    }
   }
 
   function tidy() {
@@ -261,15 +267,9 @@ export function playChapterOne({ origin = 'yujia', until = 'T07', maxMinutes = 2
       }
     }
     if (kit === 'diligent') for (const left of recruited) for (const right of recruited) if (left < right) consider({ leftCompanionId: left, rightCompanionId: right })
-    for (let pass = 0; pass < 2; pass++) {
-      for (const slot of PERSONAL_EQUIP_SLOTS) {
-        const field = EQUIP_SLOT_META[slot].field
-        for (const id of s.ownedItemIds) {
-          const item = ITEMS[id]
-          if (item?.slot === slot && meetsItemStatRequirement(item, s.player.stats)) consider({ [field]: id })
-        }
-      }
-    }
+    // 换装与战败页、武库的「一键换装」同一个挑法
+    Object.assign(patch, strongestGearPatch({ ...s.currentLoadout, ...patch }, s.ownedItemIds, s.player.stats, (loadout) => powerOf({ ...patch, ...loadout })))
+    best = powerOf(patch)
     if (kit === 'diligent') for (const [slot, field] of [['OUTER', 'outerSkillId'], ['ULT', 'ultSkillId']] as const) {
       const learned = Object.keys(s.learnedSkills).filter((id) => SKILLS[id]?.slot === slot)
       const strongest = learned.sort((a, b) => skillPowerAtMastery(SKILLS[b], s.learnedSkills[b], s.player) - skillPowerAtMastery(SKILLS[a], s.learnedSkills[a], s.player))[0]
@@ -322,5 +322,5 @@ export function playChapterOne({ origin = 'yujia', until = 'T07', maxMinutes = 2
       for (const preset of Object.values(s.presets)) preset.weaponId = weapon
     }
   }
-  return { store: s, fights, cleared, minutes: minute, events }
+  return { store: s, fights, cleared, minutes: minute, events, gearSwaps }
 }

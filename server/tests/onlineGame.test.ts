@@ -1920,8 +1920,11 @@ describe('联机战斗', { skip: connection ? false : '请设置 GAME_TEST_DATAB
     assert.equal((await newcomer.post('/features/seen', { featureId: 'NOPE' })).statusCode, 400)
 
     // 序章就是主线 1-1：打赢后历练开放，客栈仍要等 1-2
+    assert.equal(newcomer.snapshot.player.idleOff, true)
     const prologue = await newcomer.act<StoryChallengeResult>('/story/1-1/challenge')
     assert.equal(prologue.result.report.winner, 'ALLY')
+    // 打赢序章就开始挂机（docs/26）
+    assert.equal(prologue.snapshot.player.idleOff, undefined)
     // 剧情时间线上 1-2 接在历练第 1 关之后（docs/27 §四）
     assert.equal(await code('/story/1-2/challenge'), 'CHAPTER_GATED')
     assert.equal((await newcomer.post('/trial/1/challenge')).statusCode, 200)

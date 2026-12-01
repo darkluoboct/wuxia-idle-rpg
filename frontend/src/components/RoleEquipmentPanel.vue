@@ -23,6 +23,8 @@ const detailHeading = ref<HTMLElement>()
 const { companions, wearer, wearerName, worn, stars } = props.context
 const emptyHints: Partial<Record<EquipSlotType, string>> = { BELT: '主线掉落', RELIC: '副本掉落' }
 const companionStats = computed(() => wearer.value && store.companionCombatStats(wearer.value.id))
+/** 主角背包里有更强的装备时，一键换上 */
+const strongerGear = computed(() => (wearer.value ? undefined : store.strongerGear()))
 const shownStats = computed(() => companionStats.value?.attributes ?? wearer.value?.stats ?? store.martialStats)
 const qiProgress = computed(() => Math.min(100, Math.round(100 * store.player.qiExp / Math.max(1, store.player.nextLevelQi))))
 
@@ -225,7 +227,13 @@ defineExpose({ focusDetail })
             <section class="stat-section"><h3 class="sec-title">战斗属性</h3><CharacterCombatStats :stats="companionStats" /></section>
           </template>
           <CharacterCombatStats v-else :stats="companionStats" summary />
-          <button v-if="!rolePane" type="button" class="btn btn-sm mt-3" data-role-pane="ATTRIBUTES" @click="openRolePane('ATTRIBUTES')">属性详情 <ChevronRight aria-hidden="true" /></button>
+          <div v-if="!rolePane" class="mt-3 flex flex-wrap gap-2">
+            <button type="button" class="btn btn-sm" data-role-pane="ATTRIBUTES" @click="openRolePane('ATTRIBUTES')">属性详情 <ChevronRight aria-hidden="true" /></button>
+            <button
+              v-if="!wearer" type="button" class="btn btn-sm" :class="strongerGear ? 'btn-gold' : ''"
+              :disabled="!strongerGear || store.onlineActionBusy" @click="store.equipStrongest()"
+            >{{ strongerGear ? `一键换上更强装备（战力 +${strongerGear.gain.toLocaleString()}）` : '已是最强装备' }}</button>
+          </div>
         </template>
       </div>
 

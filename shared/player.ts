@@ -1,7 +1,7 @@
 import type { CoCultivationDTO, CompanionState, CultivationResult, GhostAppraisalResult, LoadoutPresetDTO, OriginId, PatrolCacheReward, PlayerDTO, RateBoostDTO, SixStats, VoyageResult } from './protocol.ts'
 import { calcNextLevelQi } from './battle.ts'
 import { resolveBattleLoadout } from './battleEffects.ts'
-import { battleEnvironmentAt, EQUIP_SLOT_META, jianghuHour } from './combatMeta.ts'
+import { battleEnvironmentAt, EQUIP_SLOT_META, jianghuHour, PERSONAL_EQUIP_SLOTS } from './combatMeta.ts'
 import { ACUPOINTS, ACUPOINT_PILLS, activeJianghuTitle, COMPANIONS, equipmentItem, GHOST_APPRAISE_COST, INN_GIFT_DAILY, INN_TEA_DAILY, isMapUnlocked, ITEMS, LINAN_CITY_MAP, MAPS, meetsItemStatRequirement, REALMS, SECTS, SKILLS, PILL_RECIPES, type AcupointConfig, type MapZoneConfig, type PillRecipeConfig } from './gameData.ts'
 import { gaibangAttributeBonus, gaibangSilverGain } from './gaibang.ts'
 import { huashanDay } from './huashan.ts'
@@ -294,6 +294,37 @@ export function autoEquipItem(presets: Iterable<LoadoutPresetDTO>, itemId: strin
     changed = true
   }
   return changed
+}
+
+/**
+ * 一键换装：逐个部位挑主角身上最强的一件（按全队战力比，走两轮以照顾套装），属性不够的不穿。
+ * 伙伴身上配的装备不动。power 给出一套配装的全队战力；返回要改的字段，已是最强时返回空对象。
+ */
+export function strongestGearPatch(
+  loadout: LoadoutPresetDTO, ownedItemIds: readonly string[], stats: SixStats,
+  power: (loadout: LoadoutPresetDTO) => number,
+): Partial<LoadoutPresetDTO> {
+  const reserved = new Set<string>([
+    ...Object.values(loadout.companionWeapons ?? {}),
+    ...Object.values(loadout.companionEquipment ?? {}).flatMap((wear) => Object.values(wear)),
+  ].filter((id): id is string => !!id))
+  const next: LoadoutPresetDTO = { ...loadout }
+  let best = power(next)
+  for (let pass = 0; pass < 2; pass++) {
+    for (const slot of PERSONAL_EQUIP_SLOTS) {
+      const field = EQUIP_SLOT_META[slot].field
+      for (const id of ownedItemIds) {
+        const item = ITEMS[id]
+        if (item?.slot !== slot || next[field] === id || reserved.has(id) || !meetsItemStatRequirement(item, stats)) continue
+        const score = power({ ...next, [field]: id })
+        if (score <= best) continue
+        best = score
+        Object.assign(next, { [field]: id })
+      }
+    }
+  }
+  return Object.fromEntries(PERSONAL_EQUIP_SLOTS.map((slot) => EQUIP_SLOT_META[slot].field)
+    .filter((field) => next[field] !== loadout[field]).map((field) => [field, next[field]]))
 }
 
 /** 已入队的伙伴 */
@@ -671,6 +702,13 @@ export function startIdle(player: Pick<PlayerDTO, 'idleOff' | 'lastSettleAt' | '
   player.lastSettleAt = Math.max(now, player.lastSettleAt)
   player.trial.lastPatrolAt = now
   return true
+}
+
+/** 序章就是主线 1-1：打赢时忘机客交代「残卷替你吐纳真气」，新角色就此开始挂机，不必再找按钮（docs/26） */
+export const PROLOGUE_NODE_ID = 1
+
+export function startIdleAfterPrologue(player: Pick<PlayerDTO, 'idleOff' | 'lastSettleAt' | 'trial'>, nodeId: number, now: number) {
+  return nodeId === PROLOGUE_NODE_ID && startIdle(player, now)
 }
 
 export function idleQiNumerator(
