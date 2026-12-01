@@ -13,7 +13,7 @@ import { GAIBANG_FINAL_DISHES, gaibangDishFlag } from '../../shared/gaibang.ts'
 import { DAILY_TASKS, INGOT } from '../../shared/economy.ts'
 import { DISHES, FEAST_TARGET_FLAG } from '../../shared/feast.ts'
 import { FTUE_QUESTS } from '../../shared/ftueQuests.ts'
-import { GACHA_DUP_TOKENS, GACHA_HARD_PITY, GACHA_SINGLE_COST, REUNION_TICKET_COST, tokensToRedVouchers } from '../../shared/gacha.ts'
+import { GACHA_DUP_TOKENS, GACHA_HARD_PITY, GACHA_POOL, GACHA_SINGLE_COST, REUNION_TICKET_COST, tokensToRedVouchers } from '../../shared/gacha.ts'
 import { STALL, stallGoods } from '../../shared/stalls.ts'
 import { arenaDay, arenaWindow, DAGOU_ELDER, DAGOU_STAFF, isArenaDay, nextArenaDay } from '../../shared/artifacts.ts'
 import { AUCTION_BID_STEP, AUCTION_SOFT_CLOSE_MS, auctionDay, auctionDividendAt, auctionLot, auctionWindow } from '../../shared/ghostAuction.ts'
@@ -123,6 +123,8 @@ describe('联机战斗', { skip: connection ? false : '请设置 GAME_TEST_DATAB
   /** fresh：联机新角色；gated 时保留新手序章的玩法开放顺序、点「开始挂机」才累计，否则按老角色处理（玩法全部开放、一直在挂机） */
   async function register(name: string, fresh: boolean, gated = false, origin: OriginId = 'xuanmen') {
     const loginName = `story_${name}`
+    // 角色名沿用登录名，须合服务端的侠客名规则（2～16 字）
+    assert.match(loginName, /^[\p{L}\p{N}·_-]{2,16}$/u, `测试侠客名「${loginName}」超过 16 字，起短一点`)
     const password = randomUUID()
     const registration = await app.inject({ method: 'POST', url: '/api/v1/auth/register', payload: { loginName, password } })
     assert.equal(registration.statusCode, 201)
@@ -386,7 +388,7 @@ describe('联机战斗', { skip: connection ? false : '请设置 GAME_TEST_DATAB
   })
 
   it('散人收功结算江湖散记、江南武馆 3 阶出师礼及旧档 claim-gear 补领武学', async () => {
-    const rogue = await createPlayer('wanderer_notes')
+    const rogue = await createPlayer('wand_notes')
     await db.query('UPDATE players SET last_settle_at = last_settle_at - $2 WHERE id = $1', [rogue.id, 5 * 3_600_000])
     const beforeSettle = await rogue.read()
     const settled = await rogue.act<IdleGain>('/cultivate/settle')
@@ -1342,6 +1344,11 @@ describe('联机战斗', { skip: connection ? false : '请设置 GAME_TEST_DATAB
       assert.equal(partial.result.away?.xiangyang?.sorties, 3)
       await headLock.query('COMMIT')
       await waitForOrders(fixedServerTime)
+      // 余令提交完，后台还要另起事务推进封榜水位（advanceXiangyangSettlement），封赏要等它
+      await waitForXiangyang(async () => {
+        await board()
+        return Number((await db.query('SELECT closed_war FROM xiangyang_settlement')).rows[0]?.closed_war ?? -1) >= war.id
+      })
 
       const { rows: turns } = await db.query(`SELECT war_id, player_id, created_at, count(*)::int AS n FROM xiangyang_sorties
         WHERE auto AND player_id = ANY($1::uuid[]) GROUP BY war_id, player_id, created_at ORDER BY war_id, player_id`, [guards.map(g => g.id)])
@@ -1913,8 +1920,11 @@ describe('联机战斗', { skip: connection ? false : '请设置 GAME_TEST_DATAB
     assert.equal((await newcomer.post('/features/seen', { featureId: 'NOPE' })).statusCode, 400)
 
     // 序章就是主线 1-1：打赢后历练开放，客栈仍要等 1-2
+    assert.equal(newcomer.snapshot.player.idleOff, true)
     const prologue = await newcomer.act<StoryChallengeResult>('/story/1-1/challenge')
     assert.equal(prologue.result.report.winner, 'ALLY')
+    // 打赢序章就开始挂机（docs/26）
+    assert.equal(prologue.snapshot.player.idleOff, undefined)
     // 剧情时间线上 1-2 接在历练第 1 关之后（docs/27 §四）
     assert.equal(await code('/story/1-2/challenge'), 'CHAPTER_GATED')
     assert.equal((await newcomer.post('/trial/1/challenge')).statusCode, 200)
@@ -1984,7 +1994,12 @@ describe('联机战斗', { skip: connection ? false : '请设置 GAME_TEST_DATAB
     }
     // 第 90 抽必出神品；新学的绝技自动填进各套配装的空槽
     await profile(actor.id, { gacha: { pulls: 2, pity: GACHA_HARD_PITY - 1 } })
-    mock.method(Math, 'random', () => 0.65)
+    // 随机数取在神品池里《亢龙有悔》那一段的正中，池子权重再调也照样抽到它
+    const redPool = GACHA_POOL.red
+    const kanglong = redPool.findIndex((entry) => entry.kind === 'SKILL' && entry.id === 'kanglong_youhui')
+    const weightBefore = redPool.slice(0, kanglong).reduce((sum, entry) => sum + entry.weight, 0)
+    const redWeight = redPool.reduce((sum, entry) => sum + entry.weight, 0)
+    mock.method(Math, 'random', () => (weightBefore + redPool[kanglong].weight / 2) / redWeight)
     try {
       const pity = await actor.act<GachaResult>('/market/gacha', { count: 1 })
       assert.deepEqual(pity.result.draws.map(({ tier, refId, pityTriggered }) => ({ tier, refId, pityTriggered })),
@@ -2567,7 +2582,7 @@ describe('联机战斗', { skip: connection ? false : '请设置 GAME_TEST_DATAB
 
   it('P0 鬼市暗拍防刷：低于 10 级禁止出价，0 元宝不能抬价或顺延，顺延总时长封顶 30 分钟', async () => {
     const path = '/market/auction'
-    const [underLevel, rich, broke] = await Promise.all([createRookie('p0_auc_low'), createRookie('p0_auc_rich'), createRookie('p0_auc_zero')])
+    const [underLevel, rich, broke] = await Promise.all([createRookie('p0_auc_low'), createRookie('p0_auc_hi'), createRookie('p0_auc_0')])
     await profile(underLevel.id, { level: 9, goldIngot: 5_000 })
     await profile(rich.id, { level: 10, goldIngot: 100_000 })
     await profile(broke.id, { level: 10, goldIngot: 0 })
@@ -2614,8 +2629,11 @@ describe('联机战斗', { skip: connection ? false : '请设置 GAME_TEST_DATAB
 
   it('P0 武学升重上限与战内词条防复刷：越界升重拦截，已通主线复刷不入账战内词条收益', async () => {
     const rookie = await createRookie('p0_cap')
-    const skillId = Object.keys(rookie.snapshot.learnedSkills)[0]
+    // 新角色开局不带武学（随剧情入手，1-1 首通给《开山掌》），这里直接记上这门凡品外功
+    const skillId = 'kaishan_zhang'
     const skill = SKILLS[skillId]
+    assert.deepEqual(rookie.snapshot.learnedSkills, {})
+    await db.query('INSERT INTO player_skills VALUES ($1, $2, 1)', [rookie.id, skillId])
     const capLv1 = getSkillMasteryCap(skill.tier, 1)
     await profile(rookie.id, { level: 1, qiExp: 100_000 })
     await db.query('UPDATE player_skills SET mastery = $3 WHERE player_id = $1 AND skill_id = $2', [rookie.id, skillId, capLv1])
@@ -2771,7 +2789,7 @@ describe('联机战斗', { skip: connection ? false : '请设置 GAME_TEST_DATAB
 
   it('P0 运营后台安全：登录失败入审计且不记密码，发邮件与资产调整支持 Idempotency-Key 幂等防重发', async () => {
     const gm = await opsAdmin('gm_p0_idem', 'OPERATOR')
-    const target = await createPlayer('p0_adm_target')
+    const target = await createPlayer('p0_adm_tgt')
     const badSecret = 'secret-wrong-pwd-999'
 
     const failLogin = await app.inject({ method: 'POST', url: '/api/admin/login', payload: { loginName: 'gm_p0_idem', password: badSecret } })
@@ -2835,7 +2853,7 @@ describe('联机战斗', { skip: connection ? false : '请设置 GAME_TEST_DATAB
   })
 
   it('阶段二：旧双胞胎武学水合迁移、紫/橙分解、全天洗炼与子时半价、师门绑定残页禁摆摊及溢出信物折换', async () => {
-    const actor = await createPlayer('p2_content_e2e')
+    const actor = await createPlayer('p2_content')
     // 1. 注入旧版双胞胎 ID 数据，验证水合读档自动合并，写操作落库清理旧行
     await db.query(`INSERT INTO player_skills VALUES ($1, 'lanhua_shou', 3), ($1, 'tonggui_jian', 2), ($1, 'kurong_changong', 4)
       ON CONFLICT (player_id, skill_id) DO UPDATE SET mastery = EXCLUDED.mastery`, [actor.id])
@@ -2865,8 +2883,11 @@ describe('联机战斗', { skip: connection ? false : '请设置 GAME_TEST_DATAB
     const { rows: oldRows } = await db.query(`SELECT skill_id FROM player_skills WHERE player_id = $1 AND skill_id IN ('lanhua_shou','tonggui_jian','kurong_changong')`, [actor.id])
     assert.equal(oldRows.length, 0)
 
-    const dayMs = Date.parse('2026-11-13T12:00:00+08:00')
-    const midnightMs = Date.parse('2026-11-13T23:30:00+08:00')
+    // 服务端时刻不早于上次收功（writeAction 取两者较大者），所以拨到明天：北京时间正午原价、23:30 子时半价
+    const hour = 3_600_000
+    const nextBeijingDay = Math.ceil((Date.now() + 8 * hour) / (24 * hour)) * 24 * hour - 8 * hour
+    const dayMs = nextBeijingDay + 12 * hour
+    const midnightMs = nextBeijingDay + 23.5 * hour
     fixedServerTime = dayMs
     try {
       const dayReforge = await actor.act<ForgeResult>('/equipment/forge', { action: 'reforge', itemId: 'qinggang_sword' })

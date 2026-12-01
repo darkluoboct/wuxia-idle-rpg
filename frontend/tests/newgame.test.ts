@@ -314,6 +314,28 @@ describe('新游戏：开局与新手引导', () => {
     expect(s.currentLoadout.weaponId).toBe('qinggang_sword')
   })
 
+  it('打赢序章（主线 1-1）就开始挂机：打坐与巡历从这一刻起算，之前那段不补', () => {
+    vi.useFakeTimers()
+    try {
+      const time = Date.parse('2026-11-30T10:00:00+08:00')
+      vi.setSystemTime(time)
+      const s = newStore('NEW', { gated: true })
+      expect(s.player.idleOff).toBe(true)
+      vi.setSystemTime(time + 3_600_000)
+      s.challengeChapter(1)
+      s.skipBattleToEnd()
+      expect(s.activeBattle?.winner).toBe('ALLY')
+      s.closeBattleStage()
+      expect(s.player.idleOff).toBeUndefined()
+      expect(s.player.trial.lastPatrolAt).toBe(time + 3_600_000)
+      expect(s.getIdleRewards()).toEqual({ gainedQi: 0, gainedSilver: 0 })
+      vi.setSystemTime(time + 2 * 3_600_000)
+      expect(s.getIdleRewards().gainedQi).toBeGreaterThan(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('空武学槽不会白送《亢龙有悔》；空手能赢 1-1，奖励自动装配到三套预设', () => {
     const s = newStore('NEW')
     s.challengeChapter(1)

@@ -108,9 +108,9 @@ export const STORY_ARCS: StoryArc[] = [
   // 与剧情时间线各章同名（shared/stageScripts.ts 的 TIMELINE_CHAPTER_TITLES），等级段按全卷模拟里一般玩家打到这一章时的等级（docs/27 第四期）
   { chapter: 1, title: '嘉兴烟雨，大漠荒山', tagline: '新手入世 · Lv.1~7', summary: '嘉兴破庙得忘机客遗物，醉仙楼头识郭靖、柯镇恶，荒山夜战黑风双煞，追到大漠了结铜尸。' },
   { chapter: 2, title: '中都风云，二闯王府', tagline: '江湖崭露 · Lv.7~12', summary: '比武招亲识穆念慈，夜探赵王府，终南金雁揭开牛家村旧案。' },
-  { chapter: 3, title: '太湖归云，碧海桃花', tagline: '名扬天下 · Lv.12~27', summary: '松林逢北丐，归云庄识破假裘千丈，桃花岛三试东邪，清音洞结识老顽童。' },
-  { chapter: 4, title: '荒岛洪波，铁掌孤峰', tagline: '宗师之境 · Lv.28~34', summary: '压鬼岛两败俱伤，牛家密室听《九阴》梵文，铁掌峰顶会南帝一灯。' },
-  { chapter: 5, title: '大漠金刀，华山论剑', tagline: '第一卷终章 · Lv.35~40', summary: '铁骑西征，烟雨楼揭穿阴谋，华山绝巅击败逆练九阴的西毒，夺天下第一。' },
+  { chapter: 3, title: '太湖归云，碧海桃花', tagline: '名扬天下 · Lv.12~19', summary: '松林逢北丐，归云庄识破假裘千丈，桃花岛三试东邪，清音洞结识老顽童。' },
+  { chapter: 4, title: '荒岛洪波，铁掌孤峰', tagline: '宗师之境 · Lv.20~27', summary: '压鬼岛两败俱伤，牛家密室听《九阴》梵文，铁掌峰顶会南帝一灯。' },
+  { chapter: 5, title: '大漠金刀，华山论剑', tagline: '第一卷终章 · Lv.29~35', summary: '铁骑西征，烟雨楼揭穿阴谋，华山绝巅击败逆练九阴的西毒，夺天下第一。' },
 ]
 
 export const STORY_CHAPTERS: StoryNodeConfig[] = [
@@ -219,7 +219,7 @@ export const STORY_CHAPTERS: StoryNodeConfig[] = [
     },
   },
   {
-    id: 9, chapter: 3, volume: '第一卷·射雕篇', code: '3-3', title: '碧海桃花 · 东邪三道试题', recLevel: 24, isBoss: true,
+    id: 9, chapter: 3, volume: '第一卷·射雕篇', code: '3-3', title: '碧海桃花 · 东邪三道试题', recLevel: 16, isBoss: true,
     bossName: '东邪·黄药师（三成力）', bossTitle: '天下五绝·桃花岛主', bossPortrait: 'huangyaoshi', bossHp: 18400, bossAtk: 2710, bossStance: 'AGILE',
     bossCombat: HUANG_YAOSHI_COMBAT,
     mechanicTip: '奇门五转箫声惑神，携带【郭靖+黄蓉】激活靖蓉羁绊可大幅提高胜率！',
@@ -231,7 +231,7 @@ export const STORY_CHAPTERS: StoryNodeConfig[] = [
     },
   },
   {
-    id: 10, chapter: 3, volume: '第一卷·射雕篇', code: '3-4', title: '清音石洞 · 老顽童', recLevel: 24,
+    id: 10, chapter: 3, volume: '第一卷·射雕篇', code: '3-4', title: '清音石洞 · 老顽童', recLevel: 16,
     bossName: '老顽童·周伯通', bossTitle: '被困十五年的活宝', bossPortrait: 'zhoubotong', bossHp: 18800, bossAtk: 1650, bossStance: 'TAICHI',
     mechanicTip: '周伯通空明拳以柔克刚，摆【奇门极速势】抢占先机，别让他把力道化掉。',
     intro: '你误入桃花岛清音洞，洞中一位须发皆白的老者蹦跳而出，拉住你不放：“好玩好玩！快陪我打一架，打赢了我教你背《九阴真经》！”',
@@ -244,7 +244,7 @@ export const STORY_CHAPTERS: StoryNodeConfig[] = [
 
   // ───────────────────────── 第四章 ─────────────────────────
   {
-    id: 11, chapter: 4, volume: '第一卷·射雕篇', code: '4-1', title: '荒岛惊魂 · 压鬼岛', recLevel: 30,
+    id: 11, chapter: 4, volume: '第一卷·射雕篇', code: '4-1', title: '荒岛惊魂 · 压鬼岛', recLevel: 22,
     bossName: '西毒·欧阳锋（负伤）', bossTitle: '白驼山主', bossPortrait: 'ouyangfeng', bossHp: 19400, bossAtk: 3460, bossStance: 'FIERCE',
     bossCombat: OUYANG_FENG_ISLAND_COMBAT,
     mechanicTip: '欧阳锋第 3 回合蓄力蛤蟆功，兰花拂穴手可打断。太极可在他扑出时引其撞石。',
@@ -256,7 +256,7 @@ export const STORY_CHAPTERS: StoryNodeConfig[] = [
     },
   },
   {
-    id: 12, chapter: 4, volume: '第一卷·射雕篇', code: '4-2', title: '牛家密室 · 梵文总纲', recLevel: 31,
+    id: 12, chapter: 4, volume: '第一卷·射雕篇', code: '4-2', title: '牛家密室 · 梵文总纲', recLevel: 24,
     bossName: '杨康·完颜康（夺经）', bossTitle: '赵王府世子', bossPortrait: 'wanyankang', bossHp: 32200, bossAtk: 3520, bossStance: 'AGILE',
     bossCombat: WANYAN_KANG_COMBAT,
     mechanicTip: '杨康攒怒后使白骨爪撕盾流血，刚猛强攻势可克制其奇门。',
@@ -268,7 +268,7 @@ export const STORY_CHAPTERS: StoryNodeConfig[] = [
     },
   },
   {
-    id: 13, chapter: 4, volume: '第一卷·射雕篇', code: '4-3', title: '铁掌孤峰 · 水上漂裘千仞', recLevel: 34, isBoss: true,
+    id: 13, chapter: 4, volume: '第一卷·射雕篇', code: '4-3', title: '铁掌孤峰 · 水上漂裘千仞', recLevel: 27, isBoss: true,
     bossName: '铁掌水上漂·裘千仞', bossTitle: '湘西铁掌帮主', bossPortrait: 'qiuqianren', bossHp: 25600, bossAtk: 5020, bossStance: 'FIERCE',
     bossCombat: QIU_QIANREN_COMBAT,
     mechanicTip: `铁掌命中使疗伤效果降低 ${IRON_PALM_WOUND.percent}%，持续 ${IRON_PALM_WOUND.rounds} 回合。太极可化解焚石掌风，一阳指可打断蓄力。`,
@@ -282,7 +282,7 @@ export const STORY_CHAPTERS: StoryNodeConfig[] = [
 
   // ───────────────────────── 第五章 ─────────────────────────
   {
-    id: 14, chapter: 5, volume: '第一卷·射雕终章', code: '5-1', title: '铁骑西征 · 撒麻尔罕', recLevel: 35,
+    id: 14, chapter: 5, volume: '第一卷·射雕终章', code: '5-1', title: '铁骑西征 · 撒麻尔罕', recLevel: 29,
     bossName: '金国六王爷·完颜洪烈', bossTitle: '勾结西毒的幕后黑手', bossPortrait: 'wanyankang', bossHp: 39300, bossAtk: 6070, bossStance: 'FIERCE',
     bossCombat: { faction: 'JIN', alignment: 'HERETIC', karma: -60, mounted: true, weapon: { form: 'BLADE', tier: 'purple' },
       charge: { round: 2, name: '金国铁骑冲阵', damageMultiplier: 1.7, taichiGuard: true } },
@@ -295,7 +295,7 @@ export const STORY_CHAPTERS: StoryNodeConfig[] = [
     },
   },
   {
-    id: 15, chapter: 5, volume: '第一卷·射雕终章', code: '5-2', title: '烟雨重逢 · 铁枪庙', recLevel: 36,
+    id: 15, chapter: 5, volume: '第一卷·射雕终章', code: '5-2', title: '烟雨重逢 · 铁枪庙', recLevel: 31,
     bossName: '千手人屠·彭连虎', bossTitle: '西毒麾下', bossPortrait: 'bandit', bossHp: 47000, bossAtk: 6810, bossStance: 'AGILE',
     bossCombat: PENG_LIANHU_TEMPLE_COMBAT,
     guards: [{ name: '鬼门龙王·沙通天', title: '西毒麾下', portrait: 'qiuqianren', hp: 13500, atk: 5160, stance: 'FIERCE',
@@ -309,7 +309,7 @@ export const STORY_CHAPTERS: StoryNodeConfig[] = [
     },
   },
   {
-    id: 16, chapter: 5, volume: '第一卷·射雕终章', code: '5-3', title: '华山绝巅 · 逆九阴欧阳锋', recLevel: 38, isBoss: true,
+    id: 16, chapter: 5, volume: '第一卷·射雕终章', code: '5-3', title: '华山绝巅 · 逆九阴欧阳锋', recLevel: 33, isBoss: true,
     bossName: '疯魔西毒·欧阳锋', bossTitle: '经脉逆行·天下第一狂', bossPortrait: 'ouyangfeng', bossHp: 59800, bossAtk: 5880, bossStance: 'FIERCE',
     bossCombat: OUYANG_FENG_FRENZY,
     mechanicTip: '欧阳锋免疫点穴，每三回合以太极抵御全体掌风。心魔阶段可用靖蓉合击配合主角绝技破局。',

@@ -188,6 +188,16 @@ export function computeCompanionDerivedStats(
   return withPartySpeed({ ...stats, crit: stats.displayedCrit }, harmony?.speedPercent ?? (friction ? ALIGNMENT_FRICTION_PERCENT : 0))
 }
 
+/** 一套配装的全队战力：主角加左右两翼伙伴（一键换装按它比高低） */
+export function partyCombatPower(
+  player: PlayerDTO, loadout: LoadoutPresetDTO, bonus: CollectionBonus = {}, companionOf = defaultCompanionOf,
+  learnedSkills?: Readonly<Record<string, number>>,
+) {
+  const wing = [loadout.leftCompanionId, loadout.rightCompanionId].filter((id, i, all): id is string => !!id && all.indexOf(id) === i)
+  return computeDerivedStats(player, loadout, bonus, companionOf, learnedSkills).combatPower +
+    wing.reduce((sum, id) => sum + (computeCompanionDerivedStats(player, loadout, id, companionOf, learnedSkills)?.combatPower ?? 0), 0)
+}
+
 function deriveStats(
   player: PlayerDTO,
   loadout: LoadoutPresetDTO,

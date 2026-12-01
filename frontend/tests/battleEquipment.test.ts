@@ -6,6 +6,7 @@ import {
   computeDerivedStats,
   incomingDamage,
   innerPressure,
+  partyCombatPower,
   simulatePlayerDuel,
   simulateServerBattle,
   simulateShaoshiRaid,
@@ -22,9 +23,10 @@ import {
   restorePartyRound,
   type EnemyBattleState,
 } from '../../shared/battleEffects.ts'
-import { damageAfterDefense } from '../../shared/combatMeta.ts'
+import { damageAfterDefense, PERSONAL_EQUIP_SLOTS } from '../../shared/combatMeta.ts'
 import { ITEMS, meetsItemStatRequirement, SKILLS, trialRewardItems } from '../../shared/gameData.ts'
 import { sectEquipmentRewardIds } from '../../shared/sectEquipment.ts'
+import { strongestGearPatch } from '../../shared/player.ts'
 import { TRIAL_PATROL_HOURS, trialPartId, trialStageOf } from '../../shared/trialStages.ts'
 import { newStore } from './helpers'
 import { player, loadout, enemy, agileEnemy, baseCompanion, fight, effectEvents, mainUnit, mainCast, equipped, flatTag, fierceTag, fierceTags } from './battleFixtures'
@@ -2096,5 +2098,44 @@ describe('行动开始真伤、沧海震荡与铁掌暴伤', () => {
     expect(shocks(report).filter((event) => event.round === 1)).toMatchObject([
       { actorSlot: 'ALLY_LEFT', targetSlot: 'ENEMY_LEFT', hpDelta: -281 },
     ])
+  })
+})
+
+describe('一键换装', () => {
+  const weapons = Object.values(ITEMS).filter((item) => item.slot === 'WEAPON' && !item.reqStat).slice(0, 2).map(({ id }) => id)
+  const armors = Object.values(ITEMS).filter((item) => item.slot === 'ARMOR' && !item.reqStat).slice(0, 2).map(({ id }) => id)
+  const gated = Object.values(ITEMS).find((item) => item.slot === 'WEAPON' && item.reqStat && 'key' in item.reqStat)!
+  const stats = { ...player.stats }
+
+  it('逐个部位挑战力最高的一件；属性不够的不穿，伙伴身上配的不拿', () => {
+    const score: Record<string, number> = { [weapons[1]]: 10, [armors[1]]: 5, [gated.id]: 99 }
+    const power = (preset: LoadoutPresetDTO) =>
+      (score[preset.weaponId ?? ''] ?? 0) + (score[preset.armorId ?? ''] ?? 0)
+    const worn: LoadoutPresetDTO = { ...loadout, weaponId: weapons[0], armorId: armors[0], leftCompanionId: 'kezhene' }
+    const owned = [...weapons, ...armors, gated.id]
+    const low = { ...stats, [(gated.reqStat as { key: keyof typeof stats }).key]: 0 }
+    expect(strongestGearPatch(worn, owned, low, power)).toEqual({ weaponId: weapons[1], armorId: armors[1] })
+    // 伙伴配着的衣甲不拿过来；已是最强时什么也不改
+    const shared = { ...worn, companionEquipment: { kezhene: { ARMOR: armors[1] } } }
+    expect(strongestGearPatch(shared, owned, low, power)).toEqual({ weaponId: weapons[1] })
+    expect(strongestGearPatch({ ...worn, weaponId: weapons[1], armorId: armors[1] }, owned, low, power)).toEqual({})
+  })
+
+  it('背包里有更强的装备时换上，全队战力上涨，再点就提示已是最强', () => {
+    const store = newStore('NEW')
+    const set = trialStageOf(10)!.setId
+    store.player.stats = { ...store.player.stats, str: 999, con: 999, agi: 999, intStat: 999 }
+    for (const slot of PERSONAL_EQUIP_SLOTS) {
+      const id = trialPartId(set, slot)
+      if (ITEMS[id] && !store.ownedItemIds.includes(id)) store.ownedItemIds.push(id)
+    }
+    const before = store.strongerGear()
+    expect(before?.count).toBeGreaterThan(0)
+    expect(before!.gain).toBeGreaterThan(0)
+    const power = () => partyCombatPower(store.player, store.currentLoadout, store.collectionBonus, store.companionOf, store.learnedSkills)
+    const start = power()
+    store.equipStrongest()
+    expect(power()).toBe(start + before!.gain)
+    expect(store.strongerGear()).toBeUndefined()
   })
 })
