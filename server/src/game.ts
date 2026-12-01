@@ -1099,7 +1099,7 @@ export function registerGame(app: FastifyInstance, rooms: ReturnType<typeof regi
   app.get('/api/v1/player/me', async (request) => getSnapshot((await requireSession(request)).accountId))
   app.post('/api/v1/player/create', async (request) => createPlayer((await requireSession(request)).accountId, request.body))
 
-  /** 删除角色（docs/24）：要账号密码与角色名；共修中、暗拍领先、结义组队时先了结，免得连累别人 */
+  /** 删除角色（docs/24）：要账号密码与角色名；共修中、暗拍领先、结义组队、摆着摊时先了结，免得连累别人；执掌的真品交还传功长老 */
   app.post('/api/v1/player/delete', { config: { rateLimit: { max: 5, timeWindow: '1 minute' } } }, async (request) => {
     const { accountId } = await requireSession(request)
     const { nickname, password } = objectBody(request.body)
@@ -1119,20 +1119,23 @@ export function registerGame(app: FastifyInstance, rooms: ReturnType<typeof regi
       const { rowCount: leading } = await client.query(
         'SELECT 1 FROM ghost_auctions WHERE leader_id = $1 AND NOT claimed AND closes_at > $2', [row.id, now])
       if (leading) throw new GameError(409, 'DELETE_AUCTION_LEADING', '你在鬼市暗拍里领先，落槌后才能删除')
-      const { rowCount: holdingArtifact } = await client.query(
-        'SELECT 1 FROM unique_artifacts WHERE holder_id = $1 FOR UPDATE', [row.id])
-      const { rowCount: hasArtifactItem } = await client.query(
-        'SELECT 1 FROM player_items WHERE player_id = $1 AND item_id = $2', [row.id, DAGOU_STAFF.itemId])
-      if (holdingArtifact || hasArtifactItem) {
-        throw new GameError(409, 'DELETE_HOLDING_ARTIFACT', '你正执掌全服唯一神兵，请先交出或待收回后再删除角色')
-      }
       const { rowCount: openStalls } = await client.query(
         'SELECT 1 FROM stall_listings WHERE seller_id = $1 LIMIT 1', [row.id])
       if (openStalls) {
         throw new GameError(409, 'DELETE_HAS_OPEN_STALLS', '你在鬼市还有未收摊的摊位，请先撤摊或收账后再删除角色')
       }
-      return archiveAndDeletePlayer(client, row.id, 'PLAYER', now)
+      // 执掌的全服唯一真品交还传功长老代守：先摘下配装、留失棒记录再转存，恢复角色也不会带回真品
+      const { rows: heldArtifacts } = await client.query<ArtifactRow>('SELECT * FROM unique_artifacts WHERE holder_id = $1 FOR UPDATE', [row.id])
+      let retiring: Character | undefined
+      if (heldArtifacts.length) {
+        retiring = await readCharacter(client, accountId)
+        for (const artifact of heldArtifacts) await takeArtifact(client, retiring, artifact, now, 'RETIRE', null)
+        await saveCharacter(client, retiring, now)
+      }
+      const archived = await archiveAndDeletePlayer(client, row.id, 'PLAYER', now)
+      return { ...archived, broadcasts: retiring?.broadcasts ?? [] }
     })
+    for (const event of deleted.broadcasts) rooms.announce(event)
     // 其他设备上的连接一并断开，它们重连时会回到建角
     rooms.evict(deleted.id)
     return { ok: true }
