@@ -367,6 +367,9 @@ describe('门派效力、新武学、新套装与散人/武馆/补领机制', ()
   })
 })
 
+/** 7×7 循环赛每场都要整套仿真，慢机器上单个用例要 5～7 秒，超过默认的 5 秒 */
+const ROUND_ROBIN_TIMEOUT = 30_000
+
 describe('Lv.30 七派与散人基准平衡性仿真校验', () => {
   const builds = [
     makeSectPreset('gaibang', {
@@ -666,7 +669,7 @@ describe('Lv.30 七派与散人基准平衡性仿真校验', () => {
     return { ids, matrix, totals }
   }
 
-  it('7x7 门派单挑循环赛（切磋基线）总体胜率在 42%~58%，克制对局不超过 75%', () => {
+  it('7x7 门派单挑循环赛（切磋基线）总体胜率在 42%~58%，克制对局不超过 75%', { timeout: ROUND_ROBIN_TIMEOUT }, () => {
     const { ids, matrix, totals } = runRoundRobin(builds, { label: '7x7 Baseline (huashan=false)', huashan: false, roundsPerStance: 20 })
     for (const id of ids) {
       const winrate = totals[id].wins / totals[id].games
@@ -680,7 +683,7 @@ describe('Lv.30 七派与散人基准平衡性仿真校验', () => {
     }
   })
 
-  it('7x7 华山论剑（huashan: true）循环赛总体胜率在 42%~58%，无克制对局超过 70%', () => {
+  it('7x7 华山论剑（huashan: true）循环赛总体胜率在 42%~58%，无克制对局超过 70%', { timeout: ROUND_ROBIN_TIMEOUT }, () => {
     const { ids, matrix, totals } = runRoundRobin(builds, { label: '7x7 Huashan (huashan=true)', huashan: true, roundsPerStance: 20 })
     for (const id of ids) {
       const winrate = totals[id].wins / totals[id].games
@@ -693,7 +696,7 @@ describe('Lv.30 七派与散人基准平衡性仿真校验', () => {
     }
   })
 
-  it('7x7「1 主 + 2 伙伴」华山阵容平衡：各派总胜率 40%~60%，单对局不超过 72%', () => {
+  it('7x7「1 主 + 2 伙伴」华山阵容平衡：各派总胜率 40%~60%，单对局不超过 72%', { timeout: ROUND_ROBIN_TIMEOUT }, () => {
     const partyBuilds = builds.map((b) => ({
       ...b,
       loadout: { ...b.loadout, leftCompanionId: 'guojing', rightCompanionId: 'huangrong' },
